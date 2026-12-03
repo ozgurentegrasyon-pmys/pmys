@@ -1,0 +1,44 @@
+# PMYS
+
+Pardus istemcileri için merkezi yönetim paneli. Panelden cihaz kaydı, politika, ağ erişimi, uyumluluk ve sistem ölçümlerini yönetebilirsiniz.
+
+## Kurulum
+
+Linux/amd64 sunucuda Docker Engine, Docker Compose v2, Git ve Python 3 gerekir. Panel, modülleri aynı sunucuda kurmak için Docker soketini kullanır. Kurulumu Docker erişimi olan bir hesapla çalıştırın.
+
+```sh
+git clone https://github.com/ozgurentegrasyon-pmys/pmys.git
+cd pmys
+./kur.sh http://localhost:8080
+```
+
+Başka bir bilgisayardan bağlanacaksanız komutta sunucunun IP adresini veya alan adını kullanın. Paneli bu adreste açın. İlk yönetici hesabını oluştururken gereken kurulum anahtarını sunucuda okuyabilirsiniz.
+
+```sh
+sed -n 's/^PMYS_SETUP_TOKEN=//p' .env
+```
+
+**Kurulum** sayfasından modülleri seçin. İlk kurulumda imajlar indirilir. Sistem analizi ayrıca yaklaşık 5,6 GB boyutunda bir model indirir. Ajanı bir Pardus istemciye kurmak için panelin **İstemciler** sayfasından ajan paketini indirin ve bir kayıt anahtarı oluşturun. [Ajan kurulumu](https://github.com/ozgurentegrasyon-pmys/pmys-agent)
+
+Bu sürümde ajan 116 hazır politikayı uygulayabilir. Desteklenenleri Politika ekranından görebilirsiniz.
+
+## Kaynak
+
+Panel bu depoda. Django modülleri, LDAP, RADIUS ve ajan kendi depolarında geliştirilir. Bu sürümün kaynaklarını birlikte almak için şu iki komutu çalıştırın.
+
+```sh
+git submodule update --init
+docker build -f main/Dockerfile -t pmys-main .
+```
+
+| Bileşen | Depo |
+| --- | --- |
+| Ajan | [pmys-agent](https://github.com/ozgurentegrasyon-pmys/pmys-agent) |
+| Sistem analizi | [pmys-ai](https://github.com/ozgurentegrasyon-pmys/pmys-ai) |
+| Politika | [pmys-policy](https://github.com/ozgurentegrasyon-pmys/pmys-policy) |
+| Ağ erişimi | [pmys-aeks](https://github.com/ozgurentegrasyon-pmys/pmys-aeks) |
+| Uyumluluk | [pmys-compliance](https://github.com/ozgurentegrasyon-pmys/pmys-compliance) |
+| LDAP | [pmys-ldap](https://github.com/ozgurentegrasyon-pmys/pmys-ldap) |
+| RADIUS | [pmys-radius](https://github.com/ozgurentegrasyon-pmys/pmys-radius) |
+
+Panelin FastAPI kodu `main/server`, Docker Hub sürümünden gelen derlenmiş arayüz `main/web/out` altındadır. Proje GPL-3.0 ile dağıtılır. Üçüncü taraf bileşenlerin lisansları dosyalarıyla birliktedir. [Lisans](LICENSE)

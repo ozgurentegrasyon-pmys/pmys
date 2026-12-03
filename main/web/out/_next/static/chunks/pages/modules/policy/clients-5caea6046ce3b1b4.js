@@ -1,0 +1,849 @@
+(self.webpackChunk_N_E = self.webpackChunk_N_E || []).push([
+  [993],
+  {
+    931079: (module, exports, require) => {
+      "use strict";
+      const React = require(4232);
+      const h = React.createElement;
+      const { Icon } = require(81011);
+      const base = "/api/modules/policy";
+      function icon(name, size = 17) {
+        return h(Icon, { name, size, "aria-hidden": true });
+      }
+      function normalized(value) {
+        return String(value ?? "")
+          .toLocaleLowerCase("tr-TR")
+          .replaceAll("ı", "i")
+          .normalize("NFD")
+          .replace(/\p{M}/gu, "");
+      }
+      function matches(query, values) {
+        const terms = normalized(query).trim().split(/\s+/).filter(Boolean);
+        const text = normalized(values.filter(Boolean).join(" "));
+        return terms.every((term) => text.includes(term));
+      }
+      async function request(path, method = "GET", payload) {
+        const options = {
+          method,
+          credentials: "same-origin",
+          headers: { Accept: "application/json" },
+        };
+        if (payload !== undefined) {
+          options.headers["Content-Type"] = "application/json";
+          options.body = JSON.stringify(payload);
+        }
+        const response = await window.fetch(base + path, options);
+        if (!response.ok) {
+          const body = await response.json().catch(() => ({}));
+          const detail =
+            typeof body.detail === "string"
+              ? body.detail
+              : Object.values(body)
+                  .flat()
+                  .filter((value) => typeof value === "string")
+                  .join(" ");
+          throw new Error(detail || "İstek tamamlanamadı. Yeniden deneyin.");
+        }
+        return response.status === 204 ? null : response.json();
+      }
+      async function readList(path) {
+        const collected = [],
+          visited = new Set();
+        let page = path;
+        while (page) {
+          if (visited.has(page))
+            throw new Error("Listenin sonraki sayfası alınamadı.");
+          visited.add(page);
+          const data = await request(page);
+          if (Array.isArray(data)) return collected.concat(data);
+          if (!Array.isArray(data?.results))
+            throw new Error("Kayıt listesi alınamadı.");
+          collected.push(...data.results);
+          page = data.next
+            ? path.split("?")[0] +
+              new URL(data.next, window.location.origin).search
+            : null;
+        }
+        return collected;
+      }
+      function PageHead({ symbol, title, description, action }) {
+        return h(
+          "header",
+          { className: "pm-page-head" },
+          icon(symbol, 24),
+          h(
+            "div",
+            { className: "pm-heading-copy" },
+            h("h1", null, title),
+            h("p", null, description),
+          ),
+          action && h("div", { className: "pm-page-actions" }, action),
+        );
+      }
+      function Search({ label, value, setValue }) {
+        return h(
+          "div",
+          { className: "pcy-search-box" },
+          icon("search"),
+          h("input", {
+            type: "search",
+            "aria-label": label,
+            placeholder: label,
+            value,
+            onChange: (event) => setValue(event.target.value),
+          }),
+          value &&
+            h(
+              "button",
+              {
+                type: "button",
+                className: "pcy-clear",
+                "aria-label": label + " alanını temizle",
+                onClick: () => setValue(""),
+              },
+              icon("x", 15),
+            ),
+        );
+      }
+      function Status({ active, onClick, disabled, name }) {
+        const props = {
+          className: "pcy-status",
+          "data-state": active ? "active" : "inactive",
+        };
+        if (onClick)
+          Object.assign(props, {
+            type: "button",
+            onClick,
+            disabled,
+            "aria-label":
+              name +
+              (active ? " hesabını devre dışı bırak" : " hesabını etkinleştir"),
+          });
+        return h(
+          onClick ? "button" : "span",
+          props,
+          h("span", { "aria-hidden": true }),
+          active ? "Etkin" : "Etkin değil",
+        );
+      }
+      function Button({ label, symbol, tone = "neutral", ...props }) {
+        return h(
+          "button",
+          {
+            type: "button",
+            className: "pm-button",
+            "data-tone": tone,
+            ...props,
+          },
+          symbol && icon(symbol, 16),
+          label,
+        );
+      }
+      function Empty({ children }) {
+        return h(
+          "p",
+          { className: "pcy-list-empty", role: "status" },
+          children,
+        );
+      }
+      function useLoad(loader, interval) {
+        const [records, setRecords] = React.useState(null);
+        const [error, setError] = React.useState("");
+        const [revision, setRevision] = React.useState(0);
+        React.useEffect(() => {
+          let active = true,
+            timer;
+          async function refresh() {
+            try {
+              const result = await loader();
+              if (active) {
+                setRecords(result);
+                setError("");
+              }
+            } catch (problem) {
+              if (active) setError(problem.message || "Kayıtlar yüklenemedi.");
+            } finally {
+              if (active && interval) timer = setTimeout(refresh, interval);
+            }
+          }
+          refresh();
+          return () => {
+            active = false;
+            clearTimeout(timer);
+          };
+        }, [revision]);
+        return {
+          records,
+          error,
+          reload: () => setRevision((value) => value + 1),
+        };
+      }
+      module.exports = {
+        React,
+        h,
+        icon,
+        matches,
+        request,
+        readList,
+        PageHead,
+        Search,
+        Status,
+        Button,
+        Empty,
+        useLoad,
+      };
+    },
+    68: (module, exports, require) => {
+      "use strict";
+      const {
+        React,
+        h,
+        icon,
+        matches,
+        request,
+        readList,
+        PageHead,
+        Search,
+        Status,
+        Button,
+        Empty,
+        useLoad,
+      } = require(931079);
+      const Layout = require(8557).A;
+      function CheckAll({ checked, mixed, ...props }) {
+        const ref = React.useRef(null);
+        React.useEffect(() => {
+          ref.current.indeterminate = mixed;
+        }, [mixed]);
+        return h("input", { ...props, type: "checkbox", ref, checked });
+      }
+      const { canAssignPolicy } = require(81011);
+      function ClientsPage() {
+        const clients = useLoad(() => readList("/client/clients/"), 15000);
+        const policies = useLoad(() =>
+          readList("/policy/policies/?paginate=false"),
+        );
+        const [query, setQuery] = React.useState(""),
+          [state, setState] = React.useState("all"),
+          [policyQuery, setPolicyQuery] = React.useState("");
+        const [selected, setSelected] = React.useState(() => new Set()),
+          [draft, setDraft] = React.useState(null);
+        const [saving, setSaving] = React.useState(false),
+          [outcome, setOutcome] = React.useState(null);
+        const rows = clients.records || [],
+          available = policies.records || [];
+        const filtered = rows.filter(
+          (row) =>
+            (state === "all" ||
+              Boolean(row.is_active) === (state === "active")) &&
+            matches(query, [
+              row.hostname,
+              row.uuid,
+              row.ip_address,
+              row.mac_address,
+              ...(row.policies || []).map((p) => p.name),
+            ]),
+        );
+        const chosen = rows.filter((row) => selected.has(String(row.id)));
+        const inherited = new Set(
+          chosen.flatMap((row) =>
+            (row.policies || []).map((p) => String(p.id)),
+          ),
+        );
+        const checked = draft ?? inherited;
+        const byId = new Map(available.map(policy => [String(policy.id), policy]));
+        function wantedFor(row) {
+          const own = new Set((row.policies || []).map(policy => String(policy.id)));
+          return Array.from(checked).filter(id => {
+            const policy = byId.get(id);
+            return policy ? canAssignPolicy(policy, own) : own.has(id);
+          });
+        }
+        const changedTargets = chosen.filter((row) => {
+          const own = new Set(
+            (row.policies || []).map((policy) => String(policy.id)),
+          );
+          const wanted = wantedFor(row);
+          return (
+            own.size !== wanted.length || wanted.some((id) => !own.has(id))
+          );
+        });
+        const visiblePolicies = available.filter((item) =>
+          matches(policyQuery, [
+            item.name,
+            item.description,
+            item.is_cis && "CIS",
+          ]),
+        );
+        const checkedCount = filtered.filter((row) =>
+          selected.has(String(row.id)),
+        ).length;
+        function select(ids, active) {
+          setSelected((old) => {
+            const next = new Set(old);
+            for (const id of ids) {
+              if (active) next.add(String(id));
+              else next.delete(String(id));
+            }
+            return next;
+          });
+          setDraft(null);
+          setOutcome(null);
+        }
+        function changePolicy(id, active) {
+          if (active && !canAssignPolicy(byId.get(String(id)), inherited)) return;
+          const next = new Set(checked);
+          if (active) next.add(String(id));
+          else next.delete(String(id));
+          setDraft(next);
+          setOutcome(null);
+        }
+        async function save() {
+          if (saving || !changedTargets.length) return;
+          const failed = [];
+          setSaving(true);
+          setOutcome(null);
+          for (const row of changedTargets) {
+            try {
+              await request(
+                "/client/clients/" + encodeURIComponent(row.id) + "/",
+                "PATCH",
+                { policy_ids: wantedFor(row).map(Number) },
+              );
+            } catch (problem) {
+              failed.push(row);
+            }
+          }
+          const count = changedTargets.length - failed.length;
+          if (failed.length) {
+            setOutcome({
+              error: true,
+              text:
+                (count ? count + " istemci güncellendi. " : "") +
+                "Güncellenemeyen istemciler: " +
+                failed.map((row) => row.hostname || row.uuid).join(", ") +
+                ". Yeniden deneyebilirsiniz.",
+            });
+            setSelected(new Set(failed.map((row) => String(row.id))));
+          } else {
+            setDraft(null);
+            setOutcome({
+              error: false,
+              text: count + " istemcinin politika ataması güncellendi.",
+            });
+          }
+          clients.reload();
+          setSaving(false);
+        }
+        function clientTable() {
+          const headings = [
+            "İstemci",
+            "Ağ adresleri",
+            "Atanan politikalar",
+            "Durum",
+          ];
+          return h(
+            "div",
+            { className: "pcy-table-wrap" },
+            h(
+              "table",
+              {
+                className: "pcy-list-table pcy-client-table",
+                "aria-label": "İstemciler",
+              },
+              h(
+                "thead",
+                null,
+                h(
+                  "tr",
+                  null,
+                  h(
+                    "th",
+                    { scope: "col", className: "pcy-selected-cell" },
+                    h(CheckAll, {
+                      "aria-label": "Listelenen istemcilerin tümünü seç",
+                      checked:
+                        filtered.length > 0 && checkedCount === filtered.length,
+                      mixed: checkedCount > 0 && checkedCount < filtered.length,
+                      disabled: saving,
+                      onChange: (e) =>
+                        select(
+                          filtered.map((row) => row.id),
+                          e.target.checked,
+                        ),
+                    }),
+                  ),
+                  ...headings.map((label) =>
+                    h("th", { scope: "col", key: label }, label),
+                  ),
+                ),
+              ),
+              h(
+                "tbody",
+                null,
+                filtered.map((row) => {
+                  const active = selected.has(String(row.id));
+                  return h(
+                    "tr",
+                    { key: row.id, "data-selected": active },
+                    h(
+                      "td",
+                      { className: "pcy-selected-cell" },
+                      h("input", {
+                        type: "checkbox",
+                        "aria-label":
+                          (row.hostname || row.uuid) + " istemcisini seç",
+                        checked: active,
+                        disabled: saving,
+                        onChange: (e) => select([row.id], e.target.checked),
+                      }),
+                    ),
+                    h(
+                      "td",
+                      { className: "pcy-record-name", "data-label": "İstemci" },
+                      h(
+                        "span",
+                        { className: "pcy-lines" },
+                        h("strong", null, row.hostname || "Adsız istemci"),
+                        h("small", { className: "pcy-uuid" }, row.uuid),
+                      ),
+                    ),
+                    h(
+                      "td",
+                      { "data-label": "Ağ adresleri" },
+                      h(
+                        "span",
+                        { className: "pcy-lines pcy-network" },
+                        h("span", null, row.ip_address || "—"),
+                        row.mac_address && h("small", null, row.mac_address),
+                      ),
+                    ),
+                    h(
+                      "td",
+                      { "data-label": "Atanan politikalar" },
+                      (row.policies || []).length
+                        ? h(
+                            "span",
+                            { className: "pcy-tags" },
+                            row.policies.map((item) =>
+                              h(
+                                "span",
+                                { className: "pcy-policy-tag", key: item.id },
+                                item.name,
+                                item.is_cis ? " · CIS" : "",
+                              ),
+                            ),
+                          )
+                        : h("span", { className: "pcy-muted" }, "Atanmamış"),
+                    ),
+                    h(
+                      "td",
+                      { "data-label": "Durum" },
+                      h(Status, { active: row.is_active }),
+                    ),
+                  );
+                }),
+              ),
+            ),
+          );
+        }
+        return h(
+          Layout,
+          null,
+          h(
+            "section",
+            { className: "pcy-page pcy-clients" },
+            h(PageHead, {
+              symbol: "monitor",
+              title: "İstemcilere politika atama",
+              description:
+                "İstemcileri seçin ve uygulanacak politikaları belirleyin.",
+            }),
+            h(
+              "div",
+              { className: "pcy-client-layout" },
+              h(
+                "section",
+                { className: "pm-card pcy-records" },
+                h(
+                  "header",
+                  { className: "pcy-card-head" },
+                  h(
+                    "div",
+                    { className: "pcy-card-title" },
+                    h("h2", null, "İstemciler"),
+                    h("span", { className: "pcy-count" }, filtered.length),
+                  ),
+                ),
+                h(
+                  "div",
+                  { className: "pcy-list-filters pcy-card-filters" },
+                  h(Search, {
+                    label: "İstemci adı veya ağ adresi ara",
+                    value: query,
+                    setValue: setQuery,
+                  }),
+                  h(
+                    "select",
+                    {
+                      "aria-label": "İstemci durumu",
+                      value: state,
+                      onChange: (e) => setState(e.target.value),
+                    },
+                    h("option", { value: "all" }, "Tüm durumlar"),
+                    h("option", { value: "active" }, "Etkin"),
+                    h("option", { value: "inactive" }, "Etkin değil"),
+                  ),
+                ),
+                filtered.length > 0 &&
+                  h(
+                    "label",
+                    { className: "pcy-mobile-all" },
+                    h(CheckAll, {
+                      checked: checkedCount === filtered.length,
+                      mixed: checkedCount > 0 && checkedCount < filtered.length,
+                      disabled: saving,
+                      onChange: (e) =>
+                        select(
+                          filtered.map((row) => row.id),
+                          e.target.checked,
+                        ),
+                    }),
+                    "Listelenenlerin tümünü seç",
+                  ),
+                clients.error &&
+                  h(
+                    "div",
+                    { className: "pcy-error", role: "alert" },
+                    clients.error,
+                    h(Button, {
+                      label: "Yeniden dene",
+                      onClick: clients.reload,
+                    }),
+                  ),
+                filtered.length
+                  ? clientTable()
+                  : !clients.error &&
+                      h(
+                        Empty,
+                        null,
+                        !clients.records
+                          ? "İstemciler yükleniyor…"
+                          : query || state !== "all"
+                            ? "Eşleşen istemci bulunamadı."
+                            : "Henüz istemci kaydı yok.",
+                      ),
+              ),
+              h(
+                "section",
+                { className: "pm-card pcy-assign" },
+                h(
+                  "header",
+                  { className: "pcy-card-head" },
+                  h("h2", null, "Politika seçimi"),
+                ),
+                h(
+                  "div",
+                  { className: "pcy-assign-body" },
+                  h(
+                    "p",
+                    { className: "pcy-selection-copy" },
+                    chosen.length
+                      ? h(
+                          React.Fragment,
+                          null,
+                          h("strong", null, chosen.length + " istemci"),
+                          " için ",
+                          h("strong", null, checked.size + " politika"),
+                          " seçili.",
+                        )
+                      : "Atama yapmak için listeden en az bir istemci seçin.",
+                  ),
+                  h(Search, {
+                    label: "Politika ara",
+                    value: policyQuery,
+                    setValue: setPolicyQuery,
+                  }),
+                  policies.error &&
+                    h(
+                      "div",
+                      { role: "alert", className: "pcy-error" },
+                      policies.error,
+                      h(Button, {
+                        label: "Yeniden dene",
+                        onClick: policies.reload,
+                      }),
+                    ),
+                  h(
+                    "fieldset",
+                    {
+                      className: "pcy-policy-options",
+                      disabled: !chosen.length || saving,
+                    },
+                    h(
+                      "legend",
+                      { className: "pcy-sr" },
+                      "Atanacak politikalar",
+                    ),
+                    visiblePolicies.map((item) =>
+                      h(
+                        "label",
+                        { key: item.id, className: "pcy-policy-choice" },
+                        h("input", {
+                          type: "checkbox",
+                          checked: checked.has(String(item.id)),
+                          disabled: !canAssignPolicy(item, inherited),
+                          onChange: (e) =>
+                            changePolicy(item.id, e.target.checked),
+                        }),
+                        h(
+                          "span",
+                          { className: "pcy-lines" },
+                          h("strong", null, item.name),
+                          item.agent_supported === false && h("small", null, "Bu ajan sürümü desteklemiyor."),
+                          item.description &&
+                            h("small", null, item.description),
+                        ),
+                        item.is_cis &&
+                          h("span", { className: "pcy-policy-tag" }, "CIS"),
+                      ),
+                    ),
+                    !visiblePolicies.length &&
+                      !policies.error &&
+                      h(
+                        Empty,
+                        null,
+                        !policies.records
+                          ? "Politikalar yükleniyor…"
+                          : policyQuery
+                            ? "Aramanızla eşleşen politika yok."
+                            : "Henüz politika tanımlanmamış.",
+                      ),
+                  ),
+                  h(
+                    "p",
+                    { className: "pcy-assignment-note" },
+                    "Kaydettiğiniz liste, seçili istemcilerin mevcut politika atamalarının yerini alır.",
+                  ),
+                  outcome &&
+                    h(
+                      "p",
+                      {
+                        className: outcome.error ? "pcy-error" : "pcy-saved",
+                        role: outcome.error ? "alert" : "status",
+                      },
+                      outcome.text,
+                    ),
+                  h(Button, {
+                    tone: "primary",
+                    label: saving ? "Kaydediliyor…" : "Atamaları kaydet",
+                    disabled:
+                      !changedTargets.length ||
+                      saving ||
+                      Boolean(policies.error),
+                    onClick: save,
+                  }),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+      require.r(exports);
+      require.d(exports, { default: () => ClientsPage });
+    },
+    941: (module, exports, require) => {
+      "use strict";
+      const { jsx } = require(7876);
+      const { Icon } = require(81011);
+      function icon(name, defaultSize) {
+        return function ModuleIcon({ size = defaultSize, ...props }) {
+          return jsx(Icon, { ...props, name, size });
+        };
+      }
+      const symbols = {
+        K6: icon("users", 24),
+        LV: icon("monitor", 24),
+        US: icon("x", 24),
+        bE: icon("building-2", 24),
+        d7: icon("trash-2", 20),
+        iB: icon("policies", 24),
+        ny: icon("user-round", 24),
+        qU: icon("pencil", 20),
+      };
+      require.d(exports, {
+        K6: () => symbols.K6,
+        LV: () => symbols.LV,
+        US: () => symbols.US,
+        bE: () => symbols.bE,
+        d7: () => symbols.d7,
+        iB: () => symbols.iB,
+        ny: () => symbols.ny,
+        qU: () => symbols.qU,
+      });
+    },
+    8433: (e, i, s) => {
+      (window.__NEXT_P = window.__NEXT_P || []).push([
+        "/modules/policy/clients",
+        function () {
+          return s(68);
+        },
+      ]);
+    },
+    8557: (e, i, s) => {
+      "use strict";
+      s.d(i, { A: () => t });
+      var l = s(7876);
+      function t(e) {
+        let { children: i } = e;
+        return (0, l.jsx)("div", { className: "policy-module", children: i });
+      }
+    },
+    9701: (e, i, s) => {
+      "use strict";
+      const moduleUi = s(81011);
+
+      s.d(i, { R: () => p });
+      var l = s(639),
+        t = s(9052),
+        r = s(1044),
+        a = s(7319),
+        n = s(16),
+        o = s(8178),
+        d = s(4103),
+        c = s(4232),
+        h = s(7876),
+        m = (0, l.Rf)((e, i) => {
+          let {
+              Component: s,
+              children: m,
+              slots: p,
+              classNames: v,
+              isDot: x,
+              isCloseable: k,
+              startContent: f,
+              endContent: j,
+              getCloseButtonProps: g,
+              getChipProps: b,
+            } = (function (e) {
+              let [i, s] = (0, l.rE)(e, a.jw.variantKeys),
+                {
+                  ref: u,
+                  as: h,
+                  children: m,
+                  avatar: p,
+                  startContent: v,
+                  endContent: x,
+                  onClose: k,
+                  classNames: f,
+                  className: j,
+                  ...g
+                } = i,
+                b = (0, o.zD)(u),
+                C = (0, n.cn)(null == f ? void 0 : f.base, j),
+                y = !!k,
+                w = "dot" === e.variant,
+                { focusProps: M, isFocusVisible: N } = (0, r.o)(),
+                L = (0, c.useMemo)(
+                  () =>
+                    "string" == typeof m &&
+                    (null == m ? void 0 : m.length) === 1,
+                  [m],
+                ),
+                P = (0, c.useMemo)(() => !!p || !!v, [p, v]),
+                S = (0, c.useMemo)(() => !!x || y, [x, y]),
+                V = (0, c.useMemo)(
+                  () =>
+                    (0, a.jw)({
+                      ...s,
+                      hasStartContent: P,
+                      hasEndContent: S,
+                      isOneChar: L,
+                      isCloseable: y,
+                      isCloseButtonFocusVisible: N,
+                    }),
+                  [(0, d.t6)(s), N, P, S, L, y],
+                ),
+                { pressProps: I } = (0, t.d)({
+                  isDisabled: !!(null == e ? void 0 : e.isDisabled),
+                  onPress: k,
+                }),
+                A = (e) =>
+                  (0, c.isValidElement)(e)
+                    ? (0, c.cloneElement)(e, {
+                        className: (0, n.cn)("max-h-[80%]", e.props.className),
+                      })
+                    : null;
+              return {
+                Component: h || "div",
+                children: m,
+                slots: V,
+                classNames: f,
+                isDot: w,
+                isCloseable: y,
+                startContent:
+                  ((0, c.isValidElement)(p)
+                    ? (0, c.cloneElement)(p, {
+                        className: V.avatar({
+                          class: null == f ? void 0 : f.avatar,
+                        }),
+                      })
+                    : null) || A(v),
+                endContent: A(x),
+                getCloseButtonProps: () => ({
+                  role: "button",
+                  tabIndex: 0,
+                  className: V.closeButton({
+                    class: null == f ? void 0 : f.closeButton,
+                  }),
+                  "aria-label": "close chip",
+                  ...(0, d.v6)(I, M),
+                }),
+                getChipProps: () => ({
+                  ref: b,
+                  className: V.base({ class: C }),
+                  ...g,
+                }),
+              };
+            })({ ...e, ref: i }),
+            C = (0, c.useMemo)(
+              () =>
+                x && !f
+                  ? (0, h.jsx)("span", {
+                      className: p.dot({ class: null == v ? void 0 : v.dot }),
+                    })
+                  : f,
+              [p, f, x],
+            ),
+            y = (0, c.useMemo)(
+              () =>
+                k
+                  ? (0, h.jsx)("span", {
+                      ...g(),
+                      children:
+                        j || (0, h.jsx)(moduleUi.Icon, { name: "x", size: 16 }),
+                    })
+                  : j,
+              [j, k, g],
+            );
+          return (0, h.jsxs)(s, {
+            ...b(),
+            children: [
+              C,
+              (0, h.jsx)("span", {
+                className: p.content({ class: null == v ? void 0 : v.content }),
+                children: m,
+              }),
+              y,
+            ],
+          });
+        });
+      m.displayName = "HeroUI.Chip";
+      var p = m;
+    },
+  },
+  (e) => {
+    (e.O(0, [407, 577, 184, 40, 636, 593, 792], () => e((e.s = 8433))),
+      (_N_E = e.O()));
+  },
+]);

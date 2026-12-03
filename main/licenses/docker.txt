@@ -1,0 +1,5 @@
+Docker CLI — https://github.com/docker/cli
+Docker Compose — https://github.com/docker/compose
+
+Copyright Docker, Inc. and the respective contributors.
+Apache License, Version 2.0 (Apache-2.0.txt).

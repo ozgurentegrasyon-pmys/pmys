@@ -1,0 +1,26 @@
+{
+  "sysadmin": {
+    "title": "PMYS Sistem Yönetimi",
+    "filename": "qwen-sysadmin-q4_k_m-001.gguf",
+    "sha256": "db5f5b74873981a55e0261a96cca5e5888c8f3987f03ee3ffc1d766b5d4c8bde",
+    "size": 5629108544,
+    "module": "ai",
+    "url": "https://huggingface.co/ozgurentegrasyon1/pmys-models/resolve/3312acf23344ba8c212408e2151fc4bbfae23876/qwen-sysadmin-q4_k_m-001.gguf"
+  },
+  "compliance-kvkk": {
+    "title": "PMYS KVKK",
+    "filename": "KVKK-Gemma3-4B-I_Q4_K_M.gguf",
+    "sha256": "1a8c247c2d95153b7c6be4a4c0dd07c43c2c14b5454c81009f74f5987e47f7da",
+    "size": 2489893600,
+    "module": "compliance",
+    "url": "https://huggingface.co/ozgurentegrasyon1/pmys-models/resolve/3312acf23344ba8c212408e2151fc4bbfae23876/KVKK-Gemma3-4B-I_Q4_K_M.gguf"
+  },
+  "compliance-rekabet": {
+    "title": "PMYS Rekabet",
+    "filename": "REKABET-Gemma3-4B-I_Q4_K_M.gguf",
+    "sha256": "1630204025df1e12f3caf4874e26e29b22a5da5774e541b075cdea18e4c92132",
+    "size": 2489893824,
+    "module": "compliance",
+    "url": "https://huggingface.co/ozgurentegrasyon1/pmys-models/resolve/3312acf23344ba8c212408e2151fc4bbfae23876/REKABET-Gemma3-4B-I_Q4_K_M.gguf"
+  }
+}

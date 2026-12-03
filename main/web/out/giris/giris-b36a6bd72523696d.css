@@ -1,0 +1,175 @@
+html:has(.pmys-greeter) {
+  scrollbar-gutter: auto;
+}
+.pmys-greeter {
+  --accent: var(--pm-brand);
+  box-sizing: border-box;
+  min-block-size: 100vh;
+  min-block-size: 100svh;
+  display: grid;
+  place-items: center;
+  padding: 32px 24px clamp(32px, 11svh, 100px);
+  background: var(--pm-bg);
+  color: var(--pm-ink);
+  font: 400 1rem/1.5 var(--pm-font);
+}
+.greeter-entry {
+  inline-size: min(100%, 21.5rem);
+  min-inline-size: 0;
+}
+.greeter-heading {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-block-end: 24px;
+}
+.greeter-heading-copy {
+  min-inline-size: 0;
+}
+.greeter-portrait {
+  display: block;
+  flex: none;
+  inline-size: 66px;
+  block-size: 66px;
+  overflow: hidden;
+  isolation: isolate;
+  border-radius: 50%;
+  background: #647fa6;
+}
+.greeter-leopard {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-view-box: inset(15% 47% 47% 18%);
+  mix-blend-mode: luminosity;
+}
+@supports not (object-view-box: inset(1%)) {
+  .greeter-leopard {
+    transform: scale(2.65);
+    transform-origin: 27% 24%;
+  }
+}
+.greeter-brand {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-block-end: 6px;
+  font-size: 0.95rem;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.045em;
+}
+.greeter-emblem {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 1.5px;
+  width: 20px;
+  height: 17px;
+  padding: 0 2px;
+  transform: skewX(-17deg);
+}
+.greeter-brand .greeter-emblem {
+  width: 16px;
+  height: 14px;
+}
+.greeter-emblem i {
+  inline-size: 6px;
+  height: 61%;
+  background: var(--accent);
+}
+.greeter-emblem i:nth-child(2) {
+  height: 100%;
+}
+.greeter-emblem i:nth-child(3) {
+  height: 82%;
+}
+.pmys-greeter h1 {
+  margin: 0;
+  font: 600 1.65rem/1.2 var(--pm-font);
+  letter-spacing: -0.03em;
+}
+.greeter-form,
+.greeter-field {
+  display: grid;
+  min-inline-size: 0;
+}
+.greeter-form {
+  gap: 18px;
+}
+.greeter-field {
+  gap: 6px;
+}
+.greeter-field label {
+  font-size: 0.9rem;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.greeter-field input {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 44px;
+  padding: 9px 12px;
+  border: 1px solid var(--pm-strong-line);
+  border-radius: 5px;
+  background: var(--pm-surface);
+  color: var(--pm-ink);
+  font: inherit;
+}
+.greeter-password {
+  position: relative;
+}
+.greeter-password input {
+  padding-inline-end: 48px;
+}
+.greeter-reveal {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--pm-muted);
+  cursor: pointer;
+}
+.greeter-reveal:hover {
+  color: var(--pm-ink);
+}
+.greeter-submit {
+  min-block-size: 44px;
+  margin-block-start: 4px;
+  padding: 10px 16px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: var(--pm-accent);
+  color: var(--pm-on-accent);
+  font: 600 0.95rem/1.4 var(--pm-font);
+  cursor: pointer;
+}
+.greeter-submit:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--pm-accent) 87%, var(--pm-ink));
+}
+.greeter-submit:disabled {
+  opacity: 0.75;
+  cursor: wait;
+}
+.pmys-greeter :is(input, button):focus-visible {
+  outline: 2px solid var(--pm-focus);
+  outline-offset: 2px;
+}
+.greeter-help,
+.greeter-error {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+.greeter-help {
+  color: var(--pm-muted);
+}
+.greeter-error {
+  color: var(--pm-danger);
+}

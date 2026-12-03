@@ -1,0 +1,332 @@
+import os
+import secrets
+import sys
+import subprocess
+import time
+import tempfile
+import re
+from pathlib import Path
+from unittest import TestCase, main
+from unittest.mock import patch
+from fastapi.testclient import TestClient
+
+SOURCE = Path(__file__).resolve().parents[1] / "main"
+sys.path.insert(0, str(SOURCE))
+
+
+class PanelContracts(TestCase):
+    @classmethod
+    def setUpClass(cls):
+        temporary = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temporary.cleanup)
+        setup_token = secrets.token_urlsafe(32)
+        environment = patch.dict(
+            os.environ,
+            {
+                "PMYS_DATA_DIR": temporary.name,
+                "PMYS_SETUP_TOKEN": setup_token,
+                "PMYS_WEB_ROOT": str(SOURCE / "web" / "out"),
+                "PMYS_PULL_IMAGES": "false",
+            },
+        )
+        environment.start()
+        cls.addClassCleanup(environment.stop)
+        from server import app, database
+
+        cls.database = database
+        database.initialize()
+        cls.client = TestClient(app.app)
+        cls.addClassCleanup(cls.client.close)
+        credentials = {
+            "username": "fixture-admin",
+            "password": secrets.token_urlsafe(32),
+            "setup_token": setup_token,
+        }
+        cls.client.post("/api/setup", json=credentials).raise_for_status()
+        cls.auth = {
+            "X-PMYS-CSRF": cls.client.post("/api/auth/login", json=credentials).json()["csrf"]
+        }
+        key = cls.client.post("/api/enrollment-keys", headers=cls.auth).json()["key"]
+        cls.device = cls.client.post(
+            "/api/agent/enroll",
+            json={
+                "enrollment_key": key,
+                "machine_id": "fixture-id-1",
+                "inventory": {"hostname": "fixture-client"},
+            },
+        ).json()
+
+    def test_first_existing_panel_account_keeps_settings_access(self):
+        from server import settings
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(settings, "DATABASE", Path(folder) / "legacy.sqlite"):
+            with self.database.connection(True) as db:
+                db.execute("CREATE TABLE users(id INTEGER PRIMARY KEY, username TEXT UNIQUE, password TEXT, created REAL)")
+                db.executemany("INSERT INTO users VALUES(?,?,?,?)", [(3, "kurucu", "", 1), (7, "ikinci", "", 2)])
+            self.database.initialize()
+            self.database.initialize()
+            with self.database.connection() as db:
+                roles = [tuple(row) for row in db.execute("SELECT username,can_manage_settings FROM users ORDER BY id")]
+            self.assertEqual(roles, [("kurucu", 1), ("ikinci", 0)])
+
+    def test_schema_upgrade_preserves_valid_credentials(self):
+        from server import settings
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(settings, "DATABASE", Path(folder) / "panel.sqlite3"):
+            self.database.initialize()
+            with self.database.connection(True) as db:
+                db.execute("PRAGMA user_version=0")
+                db.execute("INSERT INTO users(id,username,password,created) VALUES (1,'kurucu','',0)")
+                for key, expiry in (("expired", 1), ("active", time.time() + 3600)):
+                    db.execute("INSERT INTO sessions VALUES (?,1,'csrf',?)", (key, expiry))
+                    db.execute("INSERT INTO enrollment_keys VALUES (?,0,?,1)", (key, expiry))
+                    db.execute("INSERT INTO enrollment_receipts VALUES (?,'request','machine','{}',?)", (key, expiry))
+            self.database.initialize()
+            self.database.initialize()
+            with self.database.connection() as db:
+                self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], self.database.SCHEMA_VERSION)
+                for table in ("sessions", "enrollment_keys", "enrollment_receipts"):
+                    records = db.execute(f"SELECT token_hash FROM {table}").fetchall()
+                    self.assertEqual([row[0] for row in records], ["active"])
+
+    def test_newer_schema_is_left_intact(self):
+        from server import settings
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(settings, "DATABASE", Path(folder) / "panel.sqlite3"):
+            with self.database.connection(True) as db:
+                db.execute("PRAGMA user_version=999")
+            with self.assertRaises(RuntimeError):
+                self.database.initialize()
+            with self.database.connection() as db:
+                self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 999)
+                self.assertIsNone(db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchone())
+
+    def test_settings_require_admin_session_and_csrf(self):
+        address = "/api/system/settings"
+        self.assertEqual(TestClient(self.client.app).get(address).status_code, 401)
+        agent = {"Authorization": "Bearer " + self.device["token"]}
+        with TestClient(self.client.app) as separate:
+            self.assertEqual(separate.get(address, headers=agent).status_code, 401)
+        saved = self.client.get(address)
+        saved.raise_for_status()
+        update = {"revision": saved.json()["revision"], "changes": {}}
+        self.assertEqual(self.client.patch(address, json=update).status_code, 403)
+        self.assertEqual(self.client.patch(address, json=update, headers=self.auth | {"origin": "https://example.invalid"}).status_code, 403)
+        self.assertEqual(self.client.patch(address, json=update, headers=self.auth).status_code, 200)
+        self.assertEqual(saved.headers["Cache-Control"], "no-store")
+
+    def test_settings_reject_an_authenticated_non_admin(self):
+        from server import security
+        password = secrets.token_urlsafe(24)
+        with self.database.connection(True) as db:
+            db.execute("INSERT INTO users(username,password,created) VALUES(?,?,1)", ("reader", security.hash_password(password)))
+        try:
+            with TestClient(self.client.app) as reader:
+                login = reader.post("/api/auth/login", json={"username": "reader", "password": password})
+                login.raise_for_status()
+                self.assertFalse(login.json()["can_manage_settings"])
+                headers = {"X-PMYS-CSRF": login.json()["csrf"]}
+                for address in ("/api/system/settings", "/api/system/settings/radius"):
+                    self.assertEqual(reader.get(address).status_code, 403)
+                    self.assertEqual(reader.patch(address, json={"revision": 0, "changes": {}}, headers=headers).status_code, 403)
+                self.assertEqual(reader.post("/apps/aeks/api/admin/settings/network/", headers=headers, json={}).status_code, 403)
+        finally:
+            with self.database.connection(True) as db:
+                db.execute("DELETE FROM sessions WHERE user_id=(SELECT id FROM users WHERE username='reader')")
+                db.execute("DELETE FROM users WHERE username='reader'")
+
+    def test_settings_apply_to_panel_and_database(self):
+        from server import settings, settings_store
+        with tempfile.TemporaryDirectory() as folder, patch.object(settings, "DATA", Path(folder)):
+            address = "/api/system/settings"
+            before = self.client.get(address).json()
+            changes = {"SQLITE_CACHE_KIB": 3072, "SQLITE_BUSY_TIMEOUT_MS": 9000, "SQLITE_WAL_PAGES": 300,
+                       "PMYS_SITE_NAME": "Pardus Test", "PMYS_SESSION_HOURS": 4,
+                       "PMYS_PUBLIC_URL": "https://panel.example.org", "PMYS_ENROLLMENT_HOURS": 2}
+            change = {"revision": before["revision"], "changes": changes}
+            response = self.client.patch(address, json=change, headers=self.auth)
+            response.raise_for_status()
+            self.assertEqual(response.json()["revision"], before["revision"] + 1)
+            self.assertEqual(self.client.get("/api/bootstrap").json()["site_name"], changes["PMYS_SITE_NAME"])
+            with self.database.connection() as db:
+                self.assertEqual(db.execute("PRAGMA busy_timeout").fetchone()[0], 9000)
+                self.assertEqual(db.execute("PRAGMA cache_size").fetchone()[0], -3072)
+                self.assertEqual(db.execute("PRAGMA wal_autocheckpoint").fetchone()[0], 300)
+            key = self.client.post("/api/enrollment-keys", headers=self.auth).json()
+            self.assertEqual(key["server_url"], changes["PMYS_PUBLIC_URL"])
+            import time
+            self.assertAlmostEqual(key["expires"] - time.time(), 2 * 3600, delta=5)
+            self.assertEqual(self.client.patch(address, json=change, headers=self.auth).status_code, 409)
+            active = settings_store.current()["revision"]
+            for invalid in ({"SQLITE_CACHE_KIB": False}, {"SQLITE_CACHE_KIB": 0}, {"SQLITE_PATH": "/tmp/other"},
+                            {"PMYS_INTERNAL_TOKEN": "forbidden"}, {"PMYS_AI_URL": "http://example.org"},
+                            {"PMYS_PUBLIC_URL": "https://one:secret@example.org"}):
+                result = self.client.patch(address, json={"revision": active, "changes": invalid}, headers=self.auth)
+                self.assertEqual(result.status_code, 422)
+            self.assertEqual(settings_store.current()["revision"], active)
+            self.assertIsNone(settings_store.read("settings-pending"))
+            query = self.client.get("/api/audit").json()
+            self.assertTrue(any(r["action"] == "system_settings" and "SQLITE_CACHE_KIB" in r["target"] for r in query))
+
+    def test_settings_secret_masking_and_failed_service_apply(self):
+        from fastapi import HTTPException
+        from server import settings, settings_store, service_settings, system_settings
+        secret = secrets.token_urlsafe(32)
+        with tempfile.TemporaryDirectory() as folder, patch.object(settings, "DATA", Path(folder)):
+            address = "/api/system/settings"
+            change = {"revision": 0, "changes": {"POSTGRES_PASSWORD": secret}}
+            with patch.object(service_settings, "apply", side_effect=HTTPException(422, "Bağlantı doğrulanamadı.")), patch.object(service_settings, "recover") as recover:
+                result = self.client.patch(address, json=change, headers=self.auth)
+                self.assertEqual(result.status_code, 422)
+                recover.assert_called_once()
+            self.assertEqual(settings_store.current()["revision"], 0)
+            self.assertIsNone(settings_store.read("settings-pending"))
+            with patch.object(service_settings, "apply"), patch.object(service_settings, "finish"):
+                result = self.client.patch(address, json=change, headers=self.auth)
+                result.raise_for_status()
+            result = self.client.get(address)
+            self.assertNotIn(secret, result.text)
+            self.assertNotIn(settings.RUNTIME["infrastructure_password"], result.text)
+            passwords = [f for g in result.json()["groups"] for f in g["fields"] if f["type"] == "password"]
+            self.assertTrue(passwords)
+            self.assertTrue(all("value" not in f and "default" not in f for f in passwords))
+            self.assertNotIn(secret, (Path(folder) / "system-settings.sealed").read_text())
+            self.assertNotIn(secret, self.client.get("/api/audit").text)
+            self.assertEqual(system_settings.effective_values()["POSTGRES_PASSWORD"], secret)
+
+    def test_ui_assets_have_browser_media_types(self):
+        web = SOURCE / "web" / "out"
+        for pattern, media_type in (
+            ("favicon.ico", "image/vnd.microsoft.icon"),
+            ("giris/giris-*.css", "text/css"),
+            ("giris/anadolu-parsi-*.webp", "image/webp"),
+            ("giris/*.woff2", "font/woff2"),
+            ("ui/ikonlar.svg", "image/svg+xml"),
+            ("ui/moduller.css", "text/css"),
+        ):
+            paths = list(web.glob(pattern))
+            self.assertTrue(paths, pattern)
+            for path in paths:
+                with self.subTest(asset=path.name):
+                    response = self.client.get("/" + path.relative_to(web).as_posix())
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(response.headers["content-type"].partition(";")[0], media_type)
+
+    def test_missing_page_is_404(self):
+        self.assertEqual(self.client.get("/missing-test-page").status_code, 404)
+        self.assertIn("text/html", self.client.get("/missing-test-page").headers["content-type"])
+
+    def test_missing_bundle_is_not_html(self):
+        resp = self.client.get("/_next/static/chunks/missing-test.js")
+        self.assertEqual(resp.status_code, 404)
+        self.assertNotIn("text/html", resp.headers["content-type"])
+
+    def test_turkish_language_and_route_titles(self):
+        a = self.client.get("/tasks/")
+        b = self.client.get("/devices/")
+        self.assertTrue(all('<html lang="tr">' in r.text for r in [a, b]))
+        titles = [re.search(r"<title[^>]*>([^<]+)</title>", r.text)[1] for r in [a, b]]
+        self.assertNotEqual(*titles)
+
+    def test_module_edits_validate_input_types(self):
+        path = "/api/devices/" + self.device["device_id"]
+        for data in [[], {"modules": [{}]}, {}]:
+            self.assertEqual(self.client.patch(path, json=data, headers=self.auth).status_code, 422)
+        self.assertEqual(
+            self.client.patch(path, json={"modules": []}, headers=self.auth).status_code,
+            200,
+        )
+
+    def test_heartbeat_accepts_legacy_payload(self):
+        headers = {"Authorization": "Bearer " + self.device["token"]}
+        self.assertEqual(
+            self.client.post(
+                "/api/agent/heartbeat",
+                json={"inventory": {"hostname": "fixture-client"}},
+                headers=headers,
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/agent/heartbeat", json={"inventory": []}, headers=headers
+            ).status_code,
+            422,
+        )
+
+    def test_cancellation_time_and_audit(self):
+        audit_before = len(self.client.get("/api/audit").json())
+        self.assertEqual(
+            self.client.post("/api/tasks/unknown/cancel", headers=self.auth).status_code,
+            404,
+        )
+        self.assertEqual(len(self.client.get("/api/audit").json()), audit_before)
+        with self.database.connection(True) as db:
+            db.execute(
+                "INSERT INTO tasks(id,device_id,module,action,payload,status,created) VALUES(?,?,?,?,?,?,?)",
+                (
+                    "fixture-task",
+                    self.device["device_id"],
+                    "policy",
+                    "fixture",
+                    "{}",
+                    "queued",
+                    1,
+                ),
+            )
+        self.client.post("/api/tasks/fixture-task/cancel", headers=self.auth).raise_for_status()
+        with self.database.connection() as db:
+            row = db.execute("SELECT status,finished FROM tasks WHERE id='fixture-task'").fetchone()
+        self.assertEqual(row["status"], "cancelled")
+        self.assertGreater(row["finished"], 1)
+
+    def test_module_role_header_comes_from_the_session(self):
+        import httpx
+        from server import app
+
+        for admin in (False, True):
+            session = {"username": "fixture", "can_manage_settings": admin}
+            def echo(request):
+                return httpx.Response(200, json=request.headers["X-PMYS-Administrator"])
+
+            upstream = httpx.AsyncClient(transport=httpx.MockTransport(echo))
+            with self.subTest(admin=admin), patch.object(app.security, "admin", return_value=session):
+                with patch.object(app.database, "state", return_value=["aeks"]), patch.object(app.httpx, "AsyncClient", return_value=upstream):
+                    response = self.client.get("/api/modules/aeks/health/", headers={"X-PMYS-Administrator": "1"})
+                    self.assertEqual(response.json(), "1" if admin else "0")
+
+    def test_unavailable_actions_are_cancelled_before_delivery(self):
+        from server import tasks
+        from fastapi import HTTPException
+
+        item = {"device_id": self.device["device_id"], "module": "ai", "action": "unsupported"}
+        with self.assertRaises(HTTPException) as caught:
+            tasks.create(item)
+        self.assertEqual(caught.exception.status_code, 400)
+        with self.database.connection(True) as db:
+            db.execute(
+                "INSERT INTO tasks(id,device_id,module,action,payload,status,created) VALUES(?,?,?,?,?,?,?)",
+                ("old-task", item["device_id"], item["module"], item["action"], "{}", "queued", 1),
+            )
+        tasks.cancel_unsupported()
+        with self.database.connection() as db:
+            row = db.execute("SELECT status,cancelled,delivered FROM tasks WHERE id='old-task'").fetchone()
+        self.assertEqual(tuple(row), ("cancelled", 1, 1))
+
+    def test_agent_package_route(self):
+        from server import settings
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(settings, "ROOT", Path(folder)):
+            output = Path(folder, "dist", "pmys-agent.tar.gz")
+            subprocess.run(
+                [sys.executable, str(SOURCE.parent / "agent/package_agent.py"), "--output", str(output)],
+                check=True,
+            )
+            response = self.client.get("/api/downloads/agent")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.content, output.read_bytes())
+            self.assertEqual(response.content[:2], b"\x1f\x8b")
+
+
+if __name__ == "__main__":
+    main()

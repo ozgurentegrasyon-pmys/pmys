@@ -1,0 +1,173 @@
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("/giris/ibm-plex-sans-latin1.woff2") format("woff2");
+  font-weight: 100 700;
+  font-display: swap;
+  unicode-range: U+0020-007E, U+00A0-00FF, U+0131, U+0152-0153, U+2010-2027;
+}
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("/giris/ibm-plex-sans-latin2.woff2") format("woff2");
+  font-weight: 100 700;
+  font-display: swap;
+  unicode-range: U+0100-0130, U+0132-0151, U+0154-024F, U+1E00-1EFF;
+}
+:root {
+  --font-family-primary: "IBM Plex Sans", system-ui, sans-serif;
+  --primary: #2459d3;
+  --secondary: #1d4ed8;
+  --accent: #fff;
+  --header-bg: #fff;
+  --header-color: #334155;
+  --header-link-color: #1d4ed8;
+  --header-branding-color: #172554;
+  --breadcrumbs-bg: #edf4ff;
+  --breadcrumbs-fg: #334155;
+  --breadcrumbs-link-fg: #1e40af;
+  --link-fg: #1d4ed8;
+  --button-bg: #2459d3;
+  --tech-bg: #fff;
+  --tech-soft: #f4f7fc;
+  --tech-ink: #162438;
+  --tech-muted: #475569;
+  --tech-line: #d7dfeb;
+}
+html[data-theme="dark"] {
+  --header-bg: #1e293b;
+  --header-color: #e2e8f0;
+  --header-link-color: #93c5fd;
+  --header-branding-color: #f1f5f9;
+  --breadcrumbs-bg: #243249;
+  --breadcrumbs-fg: #dbeafe;
+  --breadcrumbs-link-fg: #bfdbfe;
+  --link-fg: #93c5fd;
+  --tech-bg: #0f172a;
+  --tech-soft: #1e293b;
+  --tech-ink: #f1f5f9;
+  --tech-muted: #cbd5e1;
+  --tech-line: #475569;
+}
+#header {
+  border-bottom: 1px solid var(--tech-line);
+}
+#site-name a,
+.navbar .navbar-brand {
+  font-weight: 650;
+  letter-spacing: -0.025em;
+}
+body,
+.wrapper {
+  font-family: var(--font-family-primary);
+}
+body:has(.wrapper) {
+  color: var(--tech-ink);
+  background: var(--tech-bg);
+}
+.wrapper .navbar.navbar-inverse {
+  border: 0;
+  border-bottom: 1px solid var(--tech-line);
+  background: var(--tech-soft);
+}
+.wrapper .navbar.navbar-inverse .navbar-brand,
+.wrapper .navbar-inverse .navbar-nav > li > a {
+  color: var(--tech-ink);
+}
+.wrapper
+  :is(
+    .breadcrumb,
+    .well,
+    .tab-content,
+    .form-control,
+    pre,
+    .dropdown-menu,
+    .modal-content
+  ) {
+  background: var(--tech-soft);
+  color: var(--tech-ink);
+  border-color: var(--tech-line);
+}
+.wrapper :is(.breadcrumb, .well, .form-control, pre, .modal-content) {
+  border-radius: 8px;
+}
+.wrapper .btn-primary {
+  background: #2459d3;
+  border-color: #2459d3;
+  color: #fff;
+}
+.wrapper .nav-tabs > li.active > a,
+.wrapper .btn-default {
+  background: var(--tech-soft);
+  border-color: var(--tech-line);
+  color: var(--tech-ink);
+}
+.wrapper :is(.nav-tabs, .page-header) {
+  border-color: var(--tech-line);
+}
+.wrapper a:not(.btn):not(.navbar-brand) {
+  color: var(--link-fg);
+}
+.wrapper pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.wrapper .content-main {
+  min-width: 0;
+}
+#content-main
+  .form-row
+  :is(input:not([type="checkbox"]):not([type="radio"]), textarea, select) {
+  box-sizing: border-box;
+  max-width: 100%;
+}
+@media (max-width: 700px) {
+  #header {
+    padding: 12px 15px;
+  }
+  .wrapper .container {
+    width: 100%;
+    max-width: 100%;
+  }
+  .wrapper .request-info,
+  .wrapper .response-info {
+    min-width: 0;
+  }
+  .wrapper :is(.btn-group, .button-form, .js-tooltip) {
+    max-width: 100%;
+  }
+  .wrapper .pull-right {
+    float: none !important;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+}
+:root,
+html[data-theme="dark"] {
+  --body-bg: var(--tech-bg);
+  --body-fg: var(--tech-ink);
+  --body-quiet-color: var(--tech-muted);
+  --hairline-color: var(--tech-line);
+  --border-color: var(--tech-line);
+  --darkened-bg: var(--tech-soft);
+  --selected-bg: var(--tech-soft);
+}
+html[data-theme="dark"] .wrapper pre :is(.pln, .pun, .opn, .clo) {
+  color: #e2e8f0;
+}
+html[data-theme="dark"] .wrapper pre :is(.str, .atv) {
+  color: #86efac;
+}
+html[data-theme="dark"] .wrapper pre :is(.lit, .typ, .atn) {
+  color: #c4b5fd;
+}
+html[data-theme="dark"] .wrapper pre :is(.kwd, .tag) {
+  color: #93c5fd;
+}
+html[data-theme="dark"] .wrapper pre .com {
+  color: #cbd5e1;
+}
+
+.wrapper .btn-group.open > .dropdown-toggle {
+  position: relative;
+  z-index: 995;
+}

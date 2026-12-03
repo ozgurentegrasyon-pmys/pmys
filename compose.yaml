@@ -1,0 +1,27 @@
+name: pmys-control
+services:
+  main:
+    image: cserma/pmys-main:0.1.0-r2
+    restart: unless-stopped
+    environment:
+      PMYS_VERSION: 0.1.0-r2
+      PMYS_PUBLIC_URL: ${PMYS_PUBLIC_URL:?Kurulum adresi eksik}
+      PMYS_SETUP_TOKEN: ${PMYS_SETUP_TOKEN:?Kurulum anahtarı eksik}
+    volumes:
+      - data:/data
+      - models:/data/models
+      - /var/run/docker.sock:/var/run/docker.sock
+    ports:
+      - "${PMYS_BIND_ADDRESS:-0.0.0.0}:${PMYS_PORT:-8080}:8080"
+    networks:
+      pmys:
+        aliases:
+          - pmys-main
+networks:
+  pmys:
+    name: pmys-main
+volumes:
+  data:
+    name: pmys-main-data
+  models:
+    name: pmys-main-models

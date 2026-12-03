@@ -1,0 +1,21 @@
+[submodule "ldap"]
+	path = ldap
+	url = https://github.com/ozgurentegrasyon-pmys/pmys-ldap.git
+[submodule "radius"]
+	path = radius
+	url = https://github.com/ozgurentegrasyon-pmys/pmys-radius.git
+[submodule "ai"]
+	path = ai
+	url = https://github.com/ozgurentegrasyon-pmys/pmys-ai.git
+[submodule "compliance"]
+	path = compliance
+	url = https://github.com/ozgurentegrasyon-pmys/pmys-compliance.git
+[submodule "aeks"]
+	path = aeks
+	url = https://github.com/ozgurentegrasyon-pmys/pmys-aeks.git
+[submodule "policy"]
+	path = policy
+	url = https://github.com/ozgurentegrasyon-pmys/pmys-policy.git
+[submodule "agent"]
+	path = agent
+	url = https://github.com/ozgurentegrasyon-pmys/pmys-agent.git
