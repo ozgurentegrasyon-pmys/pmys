@@ -2,10 +2,8 @@ FROM cserma/pmys-main:0.1.0@sha256:e9c4679d06181c344a55c21bc8631522f3a8c58332c65
 
 FROM python:3.12.16-slim-bookworm@sha256:1475c4f5b6bcb7d35e57661d6f5d7429ec4041275633c15f2b49350ac898276d AS agent
 WORKDIR /build
-COPY agent/pmys_agent/ pmys_agent/
-COPY agent/systemd/ systemd/
-COPY agent/requirements.txt agent/install.sh agent/LICENSE agent/package_agent.py ./
-RUN python package_agent.py --output /build/pmys-agent.tar.gz
+ADD https://github.com/ozgurentegrasyon-pmys/pmys-agent/releases/download/v0.1.3-1/pmys-agent_0.1.3-1_amd64.deb pmys-agent_0.1.3-1_amd64.deb
+RUN echo "5fc7aa6922c39401d896931df3f8709f31ef8f58676423cd168fb2786854c5d2  pmys-agent_0.1.3-1_amd64.deb" | sha256sum -c - && chmod 0644 pmys-agent_0.1.3-1_amd64.deb
 
 FROM python:3.12.16-slim-bookworm@sha256:1475c4f5b6bcb7d35e57661d6f5d7429ec4041275633c15f2b49350ac898276d
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PMYS_DATA_DIR=/data
@@ -22,7 +20,7 @@ COPY ai/module.json modules/ai/module.json
 COPY policy/module.json modules/policy/module.json
 COPY aeks/module.json modules/aeks/module.json
 COPY compliance/module.json modules/compliance/module.json
-COPY --from=agent /build/pmys-agent.tar.gz dist/pmys-agent.tar.gz
+COPY --from=agent /build/pmys-agent_0.1.3-1_amd64.deb dist/
 EXPOSE 8080
 HEALTHCHECK --interval=20s --timeout=5s CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"
 CMD ["uvicorn", "server.app:app", "--host", "0.0.0.0", "--port", "8080", "--no-proxy-headers"]

@@ -1,7 +1,5 @@
 *
 !LICENSE
-!agent/
-!agent/**
 !main/
 !main/server/
 !main/server/**

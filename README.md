@@ -18,7 +18,7 @@ Başka bir bilgisayardan bağlanacaksanız komutta sunucunun IP adresini veya al
 sed -n 's/^PMYS_SETUP_TOKEN=//p' .env
 ```
 
-**Kurulum** sayfasından modülleri seçin. İlk kurulumda imajlar indirilir. Sistem analizi ayrıca yaklaşık 5,6 GB boyutunda bir model indirir. Ajanı bir Pardus istemciye kurmak için panelin **İstemciler** sayfasından ajan paketini indirin ve bir kayıt anahtarı oluşturun. [Ajan kurulumu](https://github.com/ozgurentegrasyon-pmys/pmys-agent)
+**Kurulum** sayfasından modülleri seçin. İlk kurulumda imajlar indirilir. Sistem analizi ayrıca yaklaşık 5,6 GB boyutunda bir model indirir. Ajanı bir Pardus istemciye kurmak için panelin **İstemciler** sayfasından Debian paketini indirin. İlk kurulum için bir kayıt anahtarı oluşturun. [Ajan kurulumu](https://github.com/ozgurentegrasyon-pmys/pmys-agent)
 
 Bu sürümde ajan 116 hazır politikayı uygulayabilir. Desteklenenleri Politika ekranından görebilirsiniz.
 

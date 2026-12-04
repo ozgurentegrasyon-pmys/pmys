@@ -671,10 +671,15 @@ def audit_list(request: Request, page: int = Query(1, ge=1, le=1000000000), snap
 @app.get("/api/downloads/agent")
 def download_agent(request: Request):
     security.admin(request)
-    path = settings.ROOT / "dist" / "pmys-agent.tar.gz"
-    if not path.exists():
-        raise HTTPException(503, "Ajan paketi henüz hazırlanmamış")
-    return FileResponse(path, filename="pmys-agent.tar.gz", media_type="application/gzip")
+    path = settings.ROOT / "dist" / "pmys-agent_0.1.3-1_amd64.deb"
+    if not path.is_file():
+        raise HTTPException(503, "Ajan paketi sunucuda bulunamadı.")
+    return FileResponse(
+        path,
+        filename=path.name,
+        media_type="application/vnd.debian.binary-package",
+        headers={"Cache-Control": "private, no-store"},
+    )
 
 
 DJANGO_NOT_FOUND = b"""<!doctype html>

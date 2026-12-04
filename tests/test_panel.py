@@ -1,7 +1,6 @@
 import os
 import secrets
 import sys
-import subprocess
 import time
 import tempfile
 import re
@@ -363,16 +362,22 @@ class PanelContracts(TestCase):
     def test_agent_package_route(self):
         from server import settings
 
+        route = "/api/downloads/agent"
+        with TestClient(self.client.app) as guest:
+            self.assertEqual(guest.get(route).status_code, 401)
         with tempfile.TemporaryDirectory() as folder, patch.object(settings, "ROOT", Path(folder)):
-            output = Path(folder, "dist", "pmys-agent.tar.gz")
-            subprocess.run(
-                [sys.executable, str(SOURCE.parent / "agent/package_agent.py"), "--output", str(output)],
-                check=True,
-            )
-            response = self.client.get("/api/downloads/agent")
+            self.assertEqual(self.client.get(route).status_code, 503)
+            package = Path(folder, "dist", "pmys-agent_0.1.3-1_amd64.deb")
+            package.parent.mkdir()
+            package.write_bytes(b"!<arch>\n" + b"package content")
+            response = self.client.get(route)
             self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.content, output.read_bytes())
-            self.assertEqual(response.content[:2], b"\x1f\x8b")
+            self.assertEqual(response.content, package.read_bytes())
+            self.assertEqual(response.headers["Content-Type"], "application/vnd.debian.binary-package")
+            self.assertEqual(response.headers["Content-Disposition"], f'attachment; filename="{package.name}"')
+            partial = self.client.get(route, headers={"Range": "bytes=0-7"})
+            self.assertEqual(partial.status_code, 206)
+            self.assertEqual(partial.content, b"!<arch>\n")
 
 
 if __name__ == "__main__":

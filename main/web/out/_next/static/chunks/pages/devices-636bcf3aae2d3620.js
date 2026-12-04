@@ -52,6 +52,15 @@
         ]);
       var h = s(3395),
         o = s(2022);
+      const agentPackage = "pmys-agent_0.1.3-1_amd64.deb";
+      function downloadAgent(className) {
+        return (0, l.jsxs)("a", {
+          className,
+          href: "/api/downloads/agent",
+          download: agentPackage,
+          children: [(0, l.jsx)(r.A, { size: 16 }), "Ajanı indir (.deb)"],
+        });
+      }
       function m() {
         let [e, a] = (0, i.useState)([]),
           [s, n] = (0, i.useState)([]),
@@ -108,12 +117,11 @@
               fold(value).includes(searchTerm),
             ),
           );
-        let w = x
-          ? "sudo sh ./install.sh --server '".concat(
-              String(x.server_url).replaceAll("'", "'\"'\"'"),
-              "'",
-            )
-          : "";
+        const w = x ? [
+          "sudo dpkg -i ./" + agentPackage,
+          "sudo pmys-agent enroll --server '" + String(x.server_url).replaceAll("'", "'\"'\"'") + "'",
+          "sudo systemctl start pmys-agent",
+        ].join(" &&\n") : "";
         async function _(e) {
           let a =
             arguments.length > 1 && void 0 !== arguments[1] && arguments[1];
@@ -156,15 +164,21 @@
                     }),
                   ],
                 }),
-                (0, l.jsxs)("button", {
-                  className: "button primary",
-                  onClick: () =>
-                    (0, o.FH)("/api/enrollment-keys", { method: "POST" })
-                      .then((e) => {
-                        (j(e), v("Kopyala"), N("Anahtarı kopyala"));
-                      })
-                      .catch((e) => p(e.message)),
-                  children: [(0, l.jsx)(t, { size: 17 }), "İstemci ekle"],
+                (0, l.jsxs)("div", {
+                  className: "pm-page-actions",
+                  children: [
+                    !x && downloadAgent("button secondary"),
+                    (0, l.jsxs)("button", {
+                      className: "button primary",
+                      onClick: () =>
+                        (0, o.FH)("/api/enrollment-keys", { method: "POST" })
+                          .then((e) => {
+                            (j(e), v("Kopyala"), N("Anahtarı kopyala"));
+                          })
+                          .catch((e) => p(e.message)),
+                      children: [(0, l.jsx)(t, { size: 17 }), "İstemci ekle"],
+                    }),
+                  ],
                 }),
               ],
             }),
@@ -188,37 +202,32 @@
                     children: [
                       (0, l.jsxs)("li", {
                         children: [
-                          (0, l.jsxs)("a", {
-                            className: "inline-link",
-                            href: "/api/downloads/agent",
-                            children: [
-                              (0, l.jsx)(r.A, { size: 16 }),
-                              "Ajan paketini indirin",
-                            ],
-                          }),
-                          " ",
-                          "ve Pardus cihazında arşivden çıkarın.",
+                          downloadAgent("inline-link"),
                         ],
                       }),
                       (0, l.jsx)("li", {
                         children:
-                          "Arşivi açtığınız klasörde şu komutu çalıştırın.",
+                          "Pardus istemcide paketin bulunduğu klasörde aşağıdaki komutları çalıştırın.",
                       }),
                       (0, l.jsx)("li", {
                         children:
-                          "Kurucu sorduğunda kayıt anahtarını yapıştırın.",
+                          "İstendiğinde kayıt anahtarını girin.",
                       }),
                     ],
                   }),
                   (0, l.jsxs)("div", {
                     className: "command-box",
                     children: [
-                      (0, l.jsx)("code", { children: w }),
+                      (0, l.jsx)("code", { style: { whiteSpace: "pre-wrap", minWidth: 0 }, children: w }),
                       (0, l.jsxs)("button", {
                         onClick: () => void _(w),
                         children: [(0, l.jsx)(c, { size: 15 }), k],
                       }),
                     ],
+                  }),
+                  (0, l.jsx)("p", {
+                    className: "help-text",
+                    children: "Kayıtlı istemcileri güncellemek için yalnızca .deb paketini kurun.",
                   }),
                   (0, l.jsx)("label", {
                     htmlFor: "enrollment-key",
