@@ -29,7 +29,7 @@ def connection(write=False):
         db.close()
 
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 def initialize():
@@ -41,6 +41,11 @@ def initialize():
             raise RuntimeError("Panel veri tabanı daha yeni bir uygulama sürümü gerektiriyor.")
         if version == 0:
             apply_initial_schema(db)
+        if version < 2:
+            if "recovery_pending" not in {row[1] for row in db.execute("PRAGMA table_info(tasks)")}:
+                db.execute("ALTER TABLE tasks ADD COLUMN recovery_pending INTEGER NOT NULL DEFAULT 0")
+            db.execute("CREATE INDEX IF NOT EXISTS task_history ON tasks(created DESC, id DESC)")
+            db.execute("CREATE INDEX IF NOT EXISTS audit_history ON audit(created DESC, id DESC)")
             db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
         now = time.time()
         clear_expired_credentials(db, now)

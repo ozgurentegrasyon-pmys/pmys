@@ -11,7 +11,7 @@
     },
     937: (e, s, a) => {
       "use strict";
-      const { ControlHeading } = a(81011);
+      const { ControlHeading, useHistoryPage, HistoryPager } = a(81011);
       (a.r(s), a.d(s, { default: () => n }));
       var t = a(7876),
         l = a(4232),
@@ -24,6 +24,7 @@
         enrollment_key: "Kayıt anahtarı oluşturuldu",
         password_change: "Parola değiştirildi",
         task_cancel: "Görev iptal edildi",
+        task_cancel_requested: "Görev iptali istendi",
         model_repository: "Model deposu güncellendi",
         system_settings: "Sistem ayarları güncellendi",
         "radius.settings.update": "RADIUS ayarları güncellendi",
@@ -38,14 +39,9 @@
         return auditActions[action] || action;
       }
       function n() {
-        let [e, s] = (0, l.useState)(null),
-          [a, n] = (0, l.useState)("");
+        const history = useHistoryPage("/api/audit");
+        const {rows:e, error:a} = history;
         return (
-          (0, l.useEffect)(() => {
-            (0, c.FH)("/api/audit")
-              .then(s)
-              .catch((e) => n(e.message));
-          }, []),
           (0, t.jsxs)(t.Fragment, {
             children: [
               (0, t.jsx)(ControlHeading, {
@@ -138,6 +134,7 @@
                     }),
                 ],
               }),
+              (0, t.jsx)(HistoryPager, {history}),
             ],
           })
         );

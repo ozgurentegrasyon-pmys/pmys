@@ -61,7 +61,8 @@
           [k, v] = (0, i.useState)("Kopyala"),
           [b, N] = (0, i.useState)("Anahtarı kopyala");
         const requestNumber = (0, i.useRef)(0),
-          [updating, setUpdating] = (0, i.useState)(null);
+          [updating, setUpdating] = (0, i.useState)(null),
+          [listError, setListError] = (0, i.useState)("");
         async function g() {
           const number = ++requestNumber.current;
           try {
@@ -70,14 +71,15 @@
               (0, o.FH)("/api/modules"),
             ]);
             number === requestNumber.current &&
-              (a(e), n(s.filter((e) => e.installed)));
+              (a(e), n(s.filter((e) => e.installed)), setListError(""));
           } catch (e) {
-            p(e.message);
+            if (number === requestNumber.current) setListError(e.message);
           }
         }
         async function f(e, a, s) {
           if (updating !== null) return;
           setUpdating(e.id);
+          p("");
           try {
             (await (0, o.FH)("/api/devices/".concat(e.id), {
               method: "PATCH",
@@ -99,12 +101,11 @@
           let e = setInterval(g, 15e3);
           return () => clearInterval(e);
         }, []);
-        const searchTerm = m.trim().toLocaleLowerCase("tr-TR"),
+        const fold = value => String(value || "").toLowerCase().replace(/i\u0307/g, "i");
+        const searchTerm = fold(m.trim()),
           visibleDevices = e.filter((device) =>
             [device.name, device.inventory.ip_address].some((value) =>
-              String(value || "")
-                .toLocaleLowerCase("tr-TR")
-                .includes(searchTerm),
+              fold(value).includes(searchTerm),
             ),
           );
         let w = x
@@ -167,7 +168,7 @@
                 }),
               ],
             }),
-            y && (0, l.jsx)("div", { className: "error-box", children: y }),
+            (y || listError) && (0, l.jsx)("div", { className: "error-box", children: y || listError }),
             x &&
               (0, l.jsxs)("section", {
                 className: "panel enrollment-panel",

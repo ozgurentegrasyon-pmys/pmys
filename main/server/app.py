@@ -11,7 +11,7 @@ from string import Template
 from urllib.parse import unquote
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -104,6 +104,7 @@ async def deliver_pending():
                                 "action": task["action"],
                                 "result": json.loads(security.unseal(task["result"]) or "{}"),
                                 "success": task["status"] == "succeeded",
+                                "status": task["status"],
                                 "error": task["error"] or "",
                             },
                         )
@@ -243,12 +244,14 @@ def me(request: Request):
 
 @app.post("/api/auth/logout")
 def logout(request: Request):
-    security.admin(request)
+    user = security.admin(request)
     with database.connection(True) as db:
-        db.execute(
+        removed = db.execute(
             "DELETE FROM sessions WHERE token_hash=?",
             (security.digest(request.cookies.get("pmys_session", "")),),
         )
+        if removed.rowcount:
+            db.execute("INSERT INTO audit(actor,action,created) VALUES (?,?,?)", (user["username"], "logout", time.time()))
     response = JSONResponse({"ok": True})
     response.delete_cookie("pmys_session")
     response.delete_cookie("pmys_csrf")
@@ -418,14 +421,18 @@ def enroll(body: Enrollment):
         if not key:
             raise HTTPException(401, "Kayıt anahtarı geçersiz veya kullanılmış")
         existing = db.execute(
-            "SELECT id,modules FROM devices WHERE machine_id=?", (body.machine_id,)
+            "SELECT id,modules,name FROM devices WHERE machine_id=?", (body.machine_id,)
         ).fetchone()
         if existing:
             device_id = existing["id"]
             assigned = json.loads(existing["modules"])
             db.execute(
-                "UPDATE devices SET token_hash=?,inventory=?,last_seen=? WHERE id=?",
-                (security.digest(token), json.dumps(body.inventory), now, device_id),
+                "UPDATE devices SET token_hash=?,inventory=?,name=?,last_seen=? WHERE id=?",
+                (security.digest(token), json.dumps(body.inventory), str(body.inventory.get("hostname") or existing["name"])[:128], now, device_id),
+            )
+            db.execute(
+                "UPDATE tasks SET recovery_pending=1 WHERE device_id=? AND status='running'",
+                (device_id,),
             )
         else:
             assigned = database.state("installed_modules", [])
@@ -578,16 +585,28 @@ def change_catalog(body: CatalogChange, request: Request):
     return JSONResponse(model_catalog.document(True), status_code=202 if job else 200)
 
 
+def history_page(db, table, query, page, snapshot, paged):
+    if snapshot is None:
+        snapshot = db.execute(f"SELECT COALESCE(MAX(rowid),0) FROM {table}").fetchone()[0]
+    rows = db.execute(
+        query + f" WHERE {table}.rowid<=? ORDER BY {table}.created DESC, {table}.id DESC LIMIT 201 OFFSET ?",
+        (snapshot, (page - 1) * 200),
+    ).fetchall()
+    items = [dict(row) for row in rows[:200]]
+    if paged:
+        return {"items": items, "page": page, "snapshot": snapshot, "has_next": len(rows) > 200}
+    return items
+
+
 @app.get("/api/tasks")
-def task_list(request: Request):
+def task_list(request: Request, page: int = Query(1, ge=1, le=1000000000), snapshot: int | None = Query(None, ge=0, le=9223372036854775807), paged: bool = False):
     security.admin(request)
     with database.connection() as db:
-        return [
-            dict(row)
-            for row in db.execute(
-                "SELECT tasks.id,device_id,devices.name,module,action,status,cancelled,tasks.created,started,finished,error FROM tasks JOIN devices ON devices.id=device_id ORDER BY tasks.created DESC LIMIT 200"
-            )
-        ]
+        return history_page(
+            db, "tasks",
+            "SELECT tasks.id,device_id,devices.name,module,action,status,cancelled,tasks.created,started,finished,error "
+            "FROM tasks JOIN devices ON devices.id=device_id", page, snapshot, paged,
+        )
 
 
 @app.post("/internal/tasks")
@@ -604,9 +623,9 @@ def admin_task(body: TaskRequest, request: Request):
     return result
 
 
-def cancel(task_id):
+def cancel(task_id, actor=None):
     with database.connection(True) as db:
-        row = db.execute("SELECT status FROM tasks WHERE id=?", (task_id,)).fetchone()
+        row = db.execute("SELECT status,cancelled FROM tasks WHERE id=?", (task_id,)).fetchone()
         if not row:
             raise HTTPException(404, "Görev bulunamadı")
         if row["status"] in ("succeeded", "failed", "cancelled"):
@@ -620,6 +639,9 @@ def cancel(task_id):
             "UPDATE tasks SET cancelled=1,status=?,finished=CASE WHEN ?='cancelled' THEN ? ELSE finished END WHERE id=?",
             (status, status, time.time(), task_id),
         )
+        if actor and not row["cancelled"]:
+            action = "task_cancel" if status == "cancelled" else "task_cancel_requested"
+            db.execute("INSERT INTO audit(actor,action,target,created) VALUES (?,?,?,?)", (actor, action, task_id, time.time()))
         return {"id": task_id, "status": status, "cancelled": True}
 
 
@@ -632,18 +654,14 @@ def internal_cancel(task_id: str, request: Request):
 @app.post("/api/tasks/{task_id}/cancel")
 def admin_cancel(task_id: str, request: Request):
     user = security.admin(request)
-    result = cancel(task_id)
-    database.audit(user["username"], "task_cancel", task_id)
-    return result
+    return cancel(task_id, user["username"])
 
 
 @app.get("/api/audit")
-def audit_list(request: Request):
+def audit_list(request: Request, page: int = Query(1, ge=1, le=1000000000), snapshot: int | None = Query(None, ge=0, le=9223372036854775807), paged: bool = False):
     security.admin(request)
     with database.connection() as db:
-        return [
-            dict(row) for row in db.execute("SELECT * FROM audit ORDER BY created DESC LIMIT 200")
-        ]
+        return history_page(db, "audit", "SELECT * FROM audit", page, snapshot, paged)
 
 
 @app.get("/api/downloads/agent")

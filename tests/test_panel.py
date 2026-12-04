@@ -313,6 +313,25 @@ class PanelContracts(TestCase):
             row = db.execute("SELECT status,cancelled,delivered FROM tasks WHERE id='old-task'").fetchone()
         self.assertEqual(tuple(row), ("cancelled", 1, 1))
 
+    def test_history_snapshot_during_inserts(self):
+        with self.database.connection(True) as db:
+            db.executemany(
+                "INSERT INTO audit(actor,action,target,created) VALUES ('history-test','read',?,1)",
+                [(str(i),) for i in range(205)],
+            )
+        first = self.client.get("/api/audit", params={"paged": True}).json()
+        with self.database.connection(True) as db:
+            db.execute("INSERT INTO audit(actor,action,created) VALUES ('new-row','read',?)", (time.time(),))
+        second = self.client.get("/api/audit", params={
+            "page": 2, "snapshot": first["snapshot"], "paged": True,
+        }).json()
+        self.assertTrue(first["has_next"])
+        self.assertEqual(len(first["items"]), 200)
+        self.assertFalse({r["id"] for r in first["items"]} & {r["id"] for r in second["items"]})
+        seen = first["items"] + second["items"]
+        self.assertEqual({row["target"] for row in seen if row["actor"] == "history-test"}, {str(i) for i in range(205)})
+        self.assertFalse(any(row["actor"] == "new-row" for row in seen))
+
     def test_agent_package_route(self):
         from server import settings
 

@@ -60,17 +60,28 @@ def claim(device, request_id, ready_modules=None):
     assigned = set(json.loads(device["modules"]))
     ready = assigned if ready_modules is None else assigned.intersection(ready_modules)
     with database.connection(True) as db:
+        current = db.execute("SELECT token_hash FROM devices WHERE id=?", (device["id"],)).fetchone()
+        if not current or current["token_hash"] != device["token_hash"]:
+            raise HTTPException(401, "Ajan kaydı değişti")
         previous = db.execute(
             "SELECT * FROM tasks WHERE device_id=? AND claim_key=?", (device["id"], request_id)
         ).fetchone()
         if previous:
             task = previous
+            if previous["recovery_pending"]:
+                db.execute("UPDATE tasks SET recovery_pending=0 WHERE id=?", (previous["id"],))
         else:
             running = db.execute(
-                "SELECT id FROM tasks WHERE device_id=? AND status='running'", (device["id"],)
+                "SELECT id,recovery_pending FROM tasks WHERE device_id=? AND status='running'", (device["id"],)
             ).fetchone()
             if running:
-                return None
+                if not running["recovery_pending"]:
+                    return None
+                db.execute(
+                    "UPDATE tasks SET status='failed',finished=?,error=?,result=?,recovery_pending=0,delivered=0,next_delivery=0 WHERE id=?",
+                    (time.time(), "Ajan yeniden kaydedildi. Önceki görevin sonucu doğrulanamadı.",
+                     security.seal(json.dumps({"indeterminate": True})), running["id"]),
+                )
             if not ready:
                 return None
             placeholders = ",".join("?" for _ in ready)
@@ -115,7 +126,7 @@ def finish(device_id, task_id, body):
             else ("cancelled" if body.get("result", {}).get("cancelled") else "failed")
         )
         db.execute(
-            "UPDATE tasks SET status=?,result=?,error=?,finished=?,delivered=0 WHERE id=?",
+            "UPDATE tasks SET status=?,result=?,error=?,finished=?,delivered=0,recovery_pending=0 WHERE id=?",
             (
                 status,
                 security.seal(serialized),

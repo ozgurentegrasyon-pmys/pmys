@@ -75,7 +75,7 @@
             );
             if (!r.ok)
               throw Error("Kuruluş güncellenemedi. HTTP ".concat(r.status));
-            return { dn: e, ...n };
+            return r.json();
           },
           async deleteOrganization(e) {
             let n = await fetch(
@@ -107,7 +107,7 @@
             );
             if (!r.ok)
               throw Error("Grup güncellenemedi. HTTP ".concat(r.status));
-            return { dn: e, ...n };
+            return r.json();
           },
           async deleteGroup(e) {
             let n = await fetch(
@@ -321,7 +321,7 @@
                           },
                           t = s(a.name) || s(a.description);
                         for (let e of n.users) {
-                          if (!a.members.includes(e.dn)) continue;
+                          if (!a.members.includes(e.dn) && !a.memberUids?.includes(e.uid)) continue;
                           let n = {
                             id: e.dn,
                             dn: e.dn,
@@ -339,12 +339,12 @@
                             s(e.givenName) ||
                             s(e.sn) ||
                             s(e.mail)) &&
-                            (i.children.push(n), (t = !0));
+                            i.children.push(n);
                         }
-                        t && (e.children.push(i), (r = !0));
+                        (t || i.children.length > 0) && (e.children.push(i), (r = !0));
                       }
                       for (let a of n.users.filter(
-                        (e) => !n.groups.some((n) => n.members.includes(e.dn)),
+                        (e) => !n.groups.some((n) => n.members.includes(e.dn) || n.memberUids?.includes(e.uid)),
                       )) {
                         let n = {
                           id: a.dn,
@@ -429,21 +429,23 @@
           ek = async () => {
             if (f) {
               if (!Q.name) return alert("Kuruluş adını girin.");
-              if (Q.dn)
-                (await N.updateOrganization(Q.dn, {
+              if (Q.dn) {
+                const saved = await N.updateOrganization(Q.dn, {
                   name: Q.name,
                   description: Q.description,
-                }),
-                  y((e) => {
-                    if (!e) return e;
-                    let n = JSON.parse(JSON.stringify(e)),
-                      r = k(n, Q.dn);
-                    return (
-                      r && ((r.name = Q.name), (r.description = Q.description)),
-                      n
-                    );
-                  }));
-              else {
+                });
+                const fresh = await N.loadTree();
+                const org = fresh.organizations.find(item => item.dn === saved.dn)
+                  || fresh.organizations.find(item => item.name === Q.name);
+                y(fresh);
+                if (org) {
+                  K({kind: "organization", dn: org.dn});
+                  H(previous => new Set([...previous].map(dn => {
+                    if (dn === Q.dn) return org.dn;
+                    return dn.endsWith("," + Q.dn) ? dn.slice(0, -Q.dn.length) + org.dn : dn;
+                  })));
+                }
+              } else {
                 let { dn: e } = await N.createOrganization({
                   name: Q.name,
                   description: Q.description,
@@ -486,23 +488,19 @@
               if (!en.name || !en.organizationDn)
                 return alert("Grup adını girin ve bir kuruluş seçin.");
               if (!k(f, en.organizationDn)) return alert("Kuruluş bulunamadı.");
-              if (en.dn)
-                (await N.updateGroup(en.dn, {
+              if (en.dn) {
+                const saved = await N.updateGroup(en.dn, {
                   name: en.name,
                   description: en.description,
-                }),
-                  y((e) => {
-                    if (!e) return e;
-                    let n = JSON.parse(JSON.stringify(e)),
-                      r = k(n, en.organizationDn),
-                      s = r && w(r, en.dn);
-                    return (
-                      s &&
-                        ((s.name = en.name), (s.description = en.description)),
-                      n
-                    );
-                  }));
-              else {
+                });
+                const fresh = await N.loadTree();
+                y(fresh);
+                K({kind: "group", dn: saved.dn});
+                H(previous => new Set([...previous].map(dn => {
+                  if (dn === en.dn) return saved.dn;
+                  return dn.endsWith("," + en.dn) ? dn.slice(0, -en.dn.length) + saved.dn : dn;
+                })));
+              } else {
                 let { dn: e } = await N.createGroup({
                   organizationDn: en.organizationDn,
                   name: en.name,

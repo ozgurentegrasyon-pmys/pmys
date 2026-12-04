@@ -3,27 +3,15 @@
   {
     3842: (e, s, l) => {
       "use strict";
-      const { ControlHeading } = l(81011);
+      const { ControlHeading, useHistoryPage, HistoryPager } = l(81011);
       (l.r(s), l.d(s, { default: () => n }));
       var t = l(7876),
         r = l(4232),
         a = l(2022);
       function n() {
-        let [e, s] = (0, r.useState)(null),
-          [l, n] = (0, r.useState)(""),
-          c = () =>
-            (0, a.FH)("/api/tasks")
-              .then((rows) => {
-                s(rows);
-                n("");
-              })
-              .catch((e) => n(e.message));
+        const history = useHistoryPage("/api/tasks", 5000);
+        const {rows:e, error:l, setError:n, load:c} = history;
         return (
-          (0, r.useEffect)(() => {
-            c();
-            let e = setInterval(c, 5e3);
-            return () => clearInterval(e);
-          }, []),
           (0, t.jsxs)(t.Fragment, {
             children: [
               (0, t.jsx)(ControlHeading, {
@@ -185,6 +173,7 @@
                         ],
                       }),
               }),
+              (0, t.jsx)(HistoryPager, {history}),
             ],
           })
         );

@@ -296,6 +296,51 @@
           h("use", { href: "/ui/ikonlar.svg#" + name }),
         );
       }
+      function useHistoryPage(url, interval = 0) {
+        const [view, setView] = React.useState({page: 1, snapshot: null});
+        const [result, setResult] = React.useState(null);
+        const [error, setError] = React.useState("");
+        const generation = React.useRef(0);
+        const load = React.useCallback(async () => {
+          const id = ++generation.current;
+          const query = new URLSearchParams({page: String(view.page), paged: "true"});
+          if (view.snapshot !== null) query.set("snapshot", String(view.snapshot));
+          try {
+            const next = await require(2022).FH(url + "?" + query);
+            if (id === generation.current) {
+              setResult(next);
+              setError("");
+            }
+          } catch (reason) {
+            if (id === generation.current) setError(reason.message);
+          }
+        }, [url, view]);
+        React.useEffect(() => {
+          load();
+          const timer = interval ? setInterval(load, interval) : null;
+          return () => {
+            ++generation.current;
+            clearInterval(timer);
+          };
+        }, [load, interval]);
+        function move(page, latest = false) {
+          if (!result || page < 1) return;
+          ++generation.current;
+          setResult(null);
+          setError("");
+          setView({page, snapshot: latest ? null : result.snapshot});
+        }
+        return {rows: result?.items || null, error, setError, load, page: view.page, hasNext: result?.has_next, anchored: view.snapshot !== null, move};
+      }
+      function HistoryPager({history}) {
+        const {rows, page, hasNext, move} = history;
+        if (page === 1 && !hasNext && !history.anchored) return null;
+        return h("nav", {className: "record-pagination", "aria-label": "Kayıt sayfaları"},
+          history.anchored && h("button", {type:"button", className:"text-button", disabled:!rows, onClick:()=>move(1, true)}, "En yeni kayıtlar"),
+          h("button", {type:"button", className:"text-button", disabled:page <= 1 || !rows, onClick:()=>move(page - 1)}, "Önceki"),
+          h("span", {"aria-live":"polite"}, "Sayfa " + page),
+          h("button", {type:"button", className:"text-button", disabled:!hasNext, onClick:()=>move(page + 1)}, "Sonraki"));
+      }
       function ControlHeading({icon, children}) {
         return h("header", {className:"page-heading pm-control-heading"},
           h(Icon,{name:icon,size:22,className:"pm-control-mark"}),children);
@@ -711,6 +756,8 @@
         canAssignPolicy: () => canAssignPolicy,
         Icon: () => Icon,
         ControlHeading: () => ControlHeading,
+        useHistoryPage: () => useHistoryPage,
+        HistoryPager: () => HistoryPager,
         ErrorScreen: () => ErrorScreen,
         OverviewTools: () => OverviewTools,
         EmbeddedWorkspace: () => EmbeddedWorkspace,
