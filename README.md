@@ -1,13 +1,13 @@
 # PMYS
 
-Pardus istemcileri için merkezi yönetim paneli. Panelden cihaz kaydı, politika, ağ erişimi, uyumluluk ve sistem ölçümlerini yönetebilirsiniz.
+Pardus istemcileri için merkezi yönetim paneli. Panelden cihaz kaydı, politika, ağ erişimi, uyumluluk ve sistem ölçümlerini yönetebilirsiniz. [0.1.7 sürüm notları](https://github.com/ozgurentegrasyon-pmys/pmys/releases/tag/v0.1.7) · [Docker Hub](https://hub.docker.com/r/cserma/pmys-main)
 
 ## Kurulum
 
 Linux/amd64 sunucuda Docker Engine, Docker Compose v2, Git ve Python 3 gerekir. Panel, modülleri aynı sunucuda kurmak için Docker soketini kullanır. Kurulumu Docker erişimi olan bir hesapla çalıştırın.
 
 ```sh
-git clone https://github.com/ozgurentegrasyon-pmys/pmys.git
+git clone --branch v0.1.7 https://github.com/ozgurentegrasyon-pmys/pmys.git
 cd pmys
 ./kur.sh http://localhost:8080
 ```
@@ -18,7 +18,13 @@ Başka bir bilgisayardan bağlanacaksanız komutta sunucunun IP adresini veya al
 sed -n 's/^PMYS_SETUP_TOKEN=//p' .env
 ```
 
-**Kurulum** sayfasından modülleri seçin. İlk kurulumda imajlar indirilir. Sistem analizi ayrıca yaklaşık 5,6 GB boyutunda bir model indirir. Ajanı bir Pardus istemciye kurmak için panelin **İstemciler** sayfasından Debian paketini indirin. İlk kurulum için bir kayıt anahtarı oluşturun. [Ajan kurulumu](https://github.com/ozgurentegrasyon-pmys/pmys-agent)
+**Kurulum** sayfasından modülleri seçin. İlk kurulumda imajlar indirilir. Sistem analizi ayrıca yaklaşık 5,6 GB boyutunda bir model indirir.
+
+## İstemci kurulumu
+
+**İstemciler → Ajanı indir (.deb)** düğmesi, panel imajındaki `pmys-agent_0.1.3-1_amd64.deb` paketini indirir. Yeni bir istemci için aynı sayfada kayıt anahtarı oluşturun ve gösterilen komutları istemcide çalıştırın. Kayıtlı bir cihazı güncellerken paketi kurmanız yeterlidir. [Ajan kurulumu ve paket doğrulaması](https://github.com/ozgurentegrasyon-pmys/pmys-agent#debian-paketiyle-kurulum)
+
+## Modüller
 
 Bu sürümde ajan 116 hazır politikayı uygulayabilir. Desteklenenleri Politika ekranından görebilirsiniz.
 
