@@ -30,8 +30,8 @@
           s = document.createElement("a");
         ((s.href = r), (s.download = e), s.click(), URL.revokeObjectURL(r));
       }
-      function y(e) {
-        return encodeURIComponent(btoa(unescape(encodeURIComponent(e))));
+      function yDn(e) {
+        return btoa(unescape(encodeURIComponent(e))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
       }
       let b = "/api/modules/policy",
         N = {
@@ -54,125 +54,20 @@
               throw Error("Yeni kullanıcı ve grup kimlikleri alınamadı.");
             return s.json();
           },
-          async createOrganization(e) {
-            let n = await fetch("".concat(b, "/ldap/api/organizations/"), {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(e),
+          async write(path, method, payload) {
+            const response = await fetch(b + "/ldap/api/" + path, {
+              method,
+              ...(payload === undefined ? {} : {
+                headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload),
+              }),
             });
-            if (!n.ok)
-              throw Error("Kuruluş oluşturulamadı. HTTP ".concat(n.status));
-            return n.json();
-          },
-          async updateOrganization(e, n) {
-            let r = await fetch(
-              "".concat(b, "/ldap/api/organizations/").concat(y(e), "/"),
-              {
-                method: "PUT",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(n),
-              },
-            );
-            if (!r.ok)
-              throw Error("Kuruluş güncellenemedi. HTTP ".concat(r.status));
-            return r.json();
-          },
-          async deleteOrganization(e) {
-            let n = await fetch(
-              "".concat(b, "/ldap/api/organizations/").concat(y(e), "/"),
-              { method: "DELETE" },
-            );
-            if (!n.ok)
-              throw Error("Kuruluş silinemedi. HTTP ".concat(n.status));
-            return { dn: e };
-          },
-          async createGroup(e) {
-            let n = await fetch("".concat(b, "/ldap/api/groups/"), {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(e),
-            });
-            if (!n.ok)
-              throw Error("Grup oluşturulamadı. HTTP ".concat(n.status));
-            return n.json();
-          },
-          async updateGroup(e, n) {
-            let r = await fetch(
-              "".concat(b, "/ldap/api/groups/").concat(y(e), "/"),
-              {
-                method: "PUT",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(n),
-              },
-            );
-            if (!r.ok)
-              throw Error("Grup güncellenemedi. HTTP ".concat(r.status));
-            return r.json();
-          },
-          async deleteGroup(e) {
-            let n = await fetch(
-              "".concat(b, "/ldap/api/groups/").concat(y(e), "/"),
-              { method: "DELETE" },
-            );
-            if (!n.ok) throw Error("Grup silinemedi. HTTP ".concat(n.status));
-            return { dn: e };
-          },
-          async createUser(e) {
-            let n = await fetch("".concat(b, "/ldap/api/users/"), {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(e),
-            });
-            if (!n.ok) {
-              let e = await n.text().catch(() => "");
-              throw Error(
-                "Kullanıcı oluşturulamadı. HTTP "
-                  .concat(n.status, " ")
-                  .concat(e),
-              );
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) {
+              const detail = typeof data.detail === "string" ? data.detail
+                : Object.values(data).flat().filter(value => typeof value === "string").join(" ");
+              throw new Error(detail || "Dizin değişikliği kaydedilemedi.");
             }
-            return n.json();
-          },
-          async updateUser(e, n) {
-            let r = await fetch(
-              "".concat(b, "/ldap/api/users/").concat(y(e), "/"),
-              {
-                method: "PUT",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(n),
-              },
-            );
-            if (!r.ok) {
-              let e = await r.text().catch(() => "");
-              throw Error(
-                "Kullanıcı güncellenemedi. HTTP "
-                  .concat(r.status, " ")
-                  .concat(e),
-              );
-            }
-            return { dn: e, ...n };
-          },
-          async deleteUser(e) {
-            let n = await fetch(
-              "".concat(b, "/ldap/api/users/").concat(y(e), "/"),
-              { method: "DELETE" },
-            );
-            if (!n.ok)
-              throw Error("Kullanıcı silinemedi. HTTP ".concat(n.status));
-            return { dn: e };
-          },
-          async moveUser(e, n) {
-            let r = await fetch(
-              "".concat(b, "/ldap/api/users/").concat(y(e), "/move"),
-              {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ toGroupDn: n }),
-              },
-            );
-            if (!r.ok)
-              throw Error("Kullanıcı taşınamadı. HTTP ".concat(r.status));
-            return { dn: e, toGroupDn: n };
+            return data;
           },
           async export(e, n) {
             let r = new URLSearchParams({ kind: e.kind, file_format: n });
@@ -235,6 +130,17 @@
       function D(e, n) {
         return e.users.find((e) => e.dn === n);
       }
+      function directoryMemberships(user, tree) {
+        if (Array.isArray(user.groupDns)) return user.groupDns;
+        return tree.organizations.flatMap(org => org.groups.filter(group =>
+          group.members.some(dn => dn.toLowerCase() === user.dn.toLowerCase()) || group.memberUids?.includes(user.uid)
+        ).map(group => group.dn));
+      }
+      function directoryGroupNames(user, tree) {
+        const memberOf = new Set(directoryMemberships(user, tree));
+        return tree.organizations.flatMap(org => org.groups.filter(group => memberOf.has(group.dn))
+          .map(group => group.name + " · " + org.name)).join(", ");
+      }
       function z() {
         var e, n, r, c;
         let [f, y] = (0, i.useState)(null),
@@ -243,6 +149,7 @@
           [U, L] = (0, i.useState)(""),
           [M, H] = (0, i.useState)(new Set()),
           [J, K] = (0, i.useState)(null),
+          writing = i.useRef(false),
           [R, I] = (0, i.useState)(!1),
           [V, _] = (0, i.useState)(!1),
           [B, Z] = (0, i.useState)(!1),
@@ -257,7 +164,7 @@
           }),
           [es, ea] = (0, i.useState)({
             organizationDn: "",
-            groupDn: "",
+            groupDns: [],
             uid: "",
             givenName: "",
             sn: "",
@@ -276,19 +183,8 @@
               ? e
               : [];
           }, [f]),
-          eo =
-            ((c = es.organizationDn || void 0),
-            (0, i.useMemo)(() => {
-              var e, n;
-              return f
-                ? (c
-                    ? null != (n = null == (e = k(f, c)) ? void 0 : e.groups)
-                      ? n
-                      : []
-                    : f.organizations.flatMap((e) => e.groups)
-                  ).map((e) => ({ key: e.dn, label: e.name }))
-                : [];
-            }, [f, c])),
+          eo = i.useMemo(() => (f?.organizations || []).flatMap(org =>
+            org.groups.map(group => ({key: group.dn, org: org.dn, label: group.name + " · " + org.name}))), [f]),
           ed = (0, i.useMemo)(
             () =>
               f
@@ -302,6 +198,7 @@
                         label: e.domain,
                         children: [],
                       };
+                    const allUsers = e.organizations.flatMap(org => org.users);
                     for (let n of e.organizations) {
                       let e = {
                           id: n.dn,
@@ -320,7 +217,7 @@
                             children: [],
                           },
                           t = s(a.name) || s(a.description);
-                        for (let e of n.users) {
+                        for (let e of allUsers) {
                           if (!a.members.includes(e.dn) && !a.memberUids?.includes(e.uid)) continue;
                           let n = {
                             id: e.dn,
@@ -372,18 +269,40 @@
           [eg, ej] = (0, i.useState)(!1),
           [ef, ev] = (0, i.useState)(!1);
         (0, i.useEffect)(() => {
-          B &&
-            es.organizationDn &&
-            es.groupDn &&
-            !es.manualUidGid &&
-            (es.dn ||
-              N.suggestIds(es.organizationDn, es.groupDn || void 0)
-                .then((e) => {
-                  let { uidNumber: n, gidNumber: r } = e;
-                  ea((e) => ({ ...e, uidNumber: n, gidNumber: r }));
-                })
-                .catch((e) => console.error("suggestIds error:", e)));
-        }, [B, es.organizationDn, es.groupDn, es.manualUidGid, es.dn]);
+          if (!B || es.dn || es.manualUidGid || !es.organizationDn) return;
+          let current = true;
+          const primary = eo.find(row => row.org === es.organizationDn && es.groupDns.includes(row.key));
+          N.suggestIds(es.organizationDn, primary?.key).then(({uidNumber, gidNumber}) => {
+            if (current) ea(old => ({...old, uidNumber, gidNumber}));
+          }).catch(() => {});
+          return () => { current = false; };
+        }, [B, es.organizationDn, es.groupDns, es.manualUidGid, es.dn, eo]);
+        async function saveDirectory(write, close, after) {
+          if (writing.current) return;
+          writing.current = true;
+          G("");
+          try {
+            const saved = await write();
+            if (close) close(false);
+            const tree = await N.loadTree();
+            y(tree);
+            if (after) after(saved, tree);
+          } catch (error) {
+            G(error.message || "Dizin değişikliği kaydedilemedi.");
+          } finally {
+            writing.current = false;
+          }
+        }
+        function selectNode(kind, before, next, parent) {
+          K({kind, dn: next});
+          H(previous => {
+            const expanded = new Set([...previous].map(dn => before && (dn === before || dn.endsWith("," + before))
+              ? dn.slice(0, -before.length) + next : dn));
+            if (parent) expanded.add(parent);
+            if (kind === "organization") expanded.add(next);
+            return expanded;
+          });
+        }
         let ey = async () => {
           try {
             (z(!0), G(""));
@@ -426,127 +345,31 @@
           eN = () => {
             (ee({ name: "", description: "" }), I(!0));
           },
-          ek = async () => {
-            if (f) {
-              if (!Q.name) return alert("Kuruluş adını girin.");
-              if (Q.dn) {
-                const saved = await N.updateOrganization(Q.dn, {
-                  name: Q.name,
-                  description: Q.description,
-                });
-                const fresh = await N.loadTree();
-                const org = fresh.organizations.find(item => item.dn === saved.dn)
-                  || fresh.organizations.find(item => item.name === Q.name);
-                y(fresh);
-                if (org) {
-                  K({kind: "organization", dn: org.dn});
-                  H(previous => new Set([...previous].map(dn => {
-                    if (dn === Q.dn) return org.dn;
-                    return dn.endsWith("," + Q.dn) ? dn.slice(0, -Q.dn.length) + org.dn : dn;
-                  })));
-                }
-              } else {
-                let { dn: e } = await N.createOrganization({
-                  name: Q.name,
-                  description: Q.description,
-                });
-                y((n) => {
-                  if (!n) return n;
-                  let r = JSON.parse(JSON.stringify(n));
-                  return (
-                    r.organizations.push({
-                      dn: e,
-                      name: Q.name,
-                      description: Q.description,
-                      groups: [],
-                      users: [],
-                    }),
-                    r
-                  );
-                });
-              }
-              I(!1);
-            }
+          ek = () => {
+            if (!Q.name.trim()) return alert("Kuruluş adını girin.");
+            return saveDirectory(() => N.write("organizations/" + (Q.dn ? yDn(Q.dn) + "/" : ""),
+              Q.dn ? "PUT" : "POST", { name: Q.name, description: Q.description }), I,
+              saved => selectNode("organization", Q.dn, saved.dn));
           },
-          ew = async (e) => {
-            confirm("".concat(e.name, " kuruluşu silinsin mi?")) &&
-              (await N.deleteOrganization(e.dn),
-              y((n) => {
-                if (!n) return n;
-                let r = JSON.parse(JSON.stringify(n));
-                return (
-                  (r.organizations = r.organizations.filter(
-                    (n) => n.dn !== e.dn,
-                  )),
-                  r
-                );
-              }),
-              K(null));
+          ew = (org) => {
+            if (confirm(org.name + " kuruluşu silinsin mi?")) return saveDirectory(
+              () => N.write("organizations/" + yDn(org.dn) + "/", "DELETE"), null, () => K({kind:"domain", dn:f.domain}));
           },
-          eD = async () => {
-            if (f) {
-              if (!en.name || !en.organizationDn)
-                return alert("Grup adını girin ve bir kuruluş seçin.");
-              if (!k(f, en.organizationDn)) return alert("Kuruluş bulunamadı.");
-              if (en.dn) {
-                const saved = await N.updateGroup(en.dn, {
-                  name: en.name,
-                  description: en.description,
-                });
-                const fresh = await N.loadTree();
-                y(fresh);
-                K({kind: "group", dn: saved.dn});
-                H(previous => new Set([...previous].map(dn => {
-                  if (dn === en.dn) return saved.dn;
-                  return dn.endsWith("," + en.dn) ? dn.slice(0, -en.dn.length) + saved.dn : dn;
-                })));
-              } else {
-                let { dn: e } = await N.createGroup({
-                  organizationDn: en.organizationDn,
-                  name: en.name,
-                  description: en.description,
-                });
-                y((n) => {
-                  if (!n) return n;
-                  let r = JSON.parse(JSON.stringify(n)),
-                    s = k(r, en.organizationDn);
-                  return (
-                    s &&
-                      s.groups.push({
-                        dn: e,
-                        name: en.name,
-                        description: en.description,
-                        members: [],
-                      }),
-                    r
-                  );
-                });
-              }
-              _(!1);
-            }
+          eD = () => {
+            if (!en.name.trim() || !en.organizationDn) return alert("Grup adını girin ve bir kuruluş seçin.");
+            return saveDirectory(() => N.write("groups/" + (en.dn ? yDn(en.dn) + "/" : ""),
+              en.dn ? "PUT" : "POST", {name: en.name, description: en.description, organizationDn: en.organizationDn}), _,
+              saved => selectNode("group", en.dn, saved.dn, en.organizationDn));
           },
-          ez = async (e, n) => {
-            confirm("".concat(e.name, " grubu silinsin mi?")) &&
-              (await N.deleteGroup(e.dn),
-              y((r) => {
-                if (!r) return r;
-                let s = JSON.parse(JSON.stringify(r)),
-                  a = k(s, n);
-                if (a)
-                  for (let n of ((a.groups = a.groups.filter(
-                    (n) => n.dn !== e.dn,
-                  )),
-                  a.users))
-                    n.groups = (n.groups || []).filter((n) => n !== e.dn);
-                return s;
-              }),
-              K({ kind: "organization", dn: n }));
+          ez = (group, orgDn) => {
+            if (confirm(group.name + " grubu silinsin mi?")) return saveDirectory(
+              () => N.write("groups/" + yDn(group.dn) + "/", "DELETE"), null, () => K({kind:"organization", dn:orgDn}));
           },
           eS = (e) => {
             (ea({
               dn: void 0,
               organizationDn: (null == e ? void 0 : e.orgDn) || "",
-              groupDn: (null == e ? void 0 : e.groupDn) || "",
+              groupDns: e?.groupDn ? [e.groupDn] : [],
               uid: "",
               givenName: "",
               sn: "",
@@ -562,81 +385,22 @@
             }),
               Z(!0));
           },
-          eC = async () => {
-            if (!f) return;
+          eC = () => {
             if (!es.uid || !es.givenName || !es.sn || !es.organizationDn)
-              return alert(
-                "Kullanıcı adı, ad ve soyad girin, ardından bir kuruluş seçin.",
-              );
-            if (eT)
-              return alert(
-                "uidNumber geçersiz veya başka bir kullanıcıya ait.",
-              );
-            let e = {
-              uid: es.uid,
-              givenName: es.givenName,
-              sn: es.sn,
-              mail: es.mail,
-              phone: es.phone,
-              isActive: es.isActive,
-            };
-            if (
-              (es.userPassword && (e.userPassword = es.userPassword),
-              es.manualUidGid &&
-                (null != es.uidNumber && (e.uidNumber = Number(es.uidNumber)),
-                null != es.gidNumber && (e.gidNumber = Number(es.gidNumber))),
-              (e.homeDirectory = es.manualHome ? es.homeDirectory || "" : eO),
-              es.dn)
-            )
-              (await N.updateUser(es.dn, e),
-                y((n) => {
-                  if (!n) return n;
-                  let r = JSON.parse(JSON.stringify(n)),
-                    s = k(r, es.organizationDn);
-                  if (!s) return n;
-                  let a = D(s, es.dn);
-                  if (a && (Object.assign(a, e), es.groupDn)) {
-                    let e = new Set(a.groups || []);
-                    (e.add(es.groupDn), (a.groups = Array.from(e)));
-                    let n = w(s, es.groupDn);
-                    n && !n.members.includes(a.dn) && n.members.push(a.dn);
-                  }
-                  return r;
-                }));
-            else {
-              var n;
-              if (!es.groupDn) return alert("Bir grup seçin.");
-              let e = {
-                  dn: "",
-                  uid: es.uid,
-                  givenName: es.givenName,
-                  sn: es.sn,
-                  mail: es.mail,
-                  phone: es.phone,
-                  userPassword: es.userPassword || void 0,
-                  uidNumber: es.uidNumber,
-                  gidNumber: es.gidNumber,
-                  homeDirectory: es.homeDirectory || "/home/".concat(es.uid),
-                  isActive: null == (n = es.isActive) || n,
-                  groups: [es.groupDn],
-                },
-                { dn: r } = await N.createUser({
-                  organizationDn: es.organizationDn,
-                  groupDn: es.groupDn,
-                  user: e,
-                });
-              y((n) => {
-                if (!n) return n;
-                let s = JSON.parse(JSON.stringify(n)),
-                  a = k(s, es.organizationDn);
-                if (!a) return n;
-                let i = { ...e, dn: r };
-                a.users.push(i);
-                let t = w(a, es.groupDn);
-                return (t && !t.members.includes(r) && t.members.push(r), s);
-              });
+              return alert("Kullanıcı adı, ad ve soyad girin, ardından bir kuruluş seçin.");
+            if (eT) return alert("uidNumber geçersiz veya kullanımda.");
+            const user = {uid: es.uid, givenName: es.givenName, sn: es.sn, mail: es.mail,
+              phone: es.phone, isActive: es.isActive, homeDirectory: es.manualHome ? es.homeDirectory : eO};
+            if (es.userPassword) user.userPassword = es.userPassword;
+            if (es.manualUidGid) {
+              if (es.uidNumber != null) user.uidNumber = Number(es.uidNumber);
+              if (es.gidNumber != null) user.gidNumber = Number(es.gidNumber);
             }
-            Z(!1);
+            const membership = {organizationDn: es.organizationDn, groupDns: es.groupDns};
+            const primary = eo.find(row => row.org === es.organizationDn && es.groupDns.includes(row.key));
+            const payload = es.dn ? {...user, ...membership} : {...membership, groupDn: primary?.key, user};
+            return saveDirectory(() => N.write("users/" + (es.dn ? yDn(es.dn) + "/" : ""),
+              es.dn ? "PUT" : "POST", payload), Z, saved => selectNode("user", es.dn, saved.dn, es.organizationDn));
           },
           eP = (0, i.useMemo)(() => {
             if (!f || !es.organizationDn) return new Set();
@@ -665,20 +429,9 @@
         (0, i.useEffect)(() => {
           es.manualHome || ea((e) => ({ ...e, homeDirectory: eO }));
         }, [eO, es.manualHome]);
-        let eA = async (e, n) => {
-            confirm("".concat(e.uid, " kullanıcısı silinsin mi?")) &&
-              (await N.deleteUser(e.dn),
-              y((r) => {
-                if (!r) return r;
-                let s = JSON.parse(JSON.stringify(r)),
-                  a = k(s, n);
-                if (!a) return r;
-                for (let n of ((a.users = a.users.filter((n) => n.dn !== e.dn)),
-                a.groups))
-                  n.members = n.members.filter((n) => n !== e.dn);
-                return s;
-              }),
-              K({ kind: "organization", dn: n }));
+        let eA = (user, orgDn) => {
+            if (confirm(user.uid + " kullanıcısı silinsin mi?")) return saveDirectory(
+              () => N.write("users/" + yDn(user.dn) + "/", "DELETE"), null, () => K({kind:"organization", dn:orgDn}));
           },
           eE = (e, n) => {
             var r;
@@ -689,34 +442,13 @@
             }),
               W(!0));
           },
-          eG = async () => {
-            if (f) {
-              if (!ei.userDn || !ei.toGroupDn)
-                return alert("Hedef grubu seçin.");
-              (await N.moveUser(ei.userDn, ei.toGroupDn),
-                y((e) => {
-                  let n, r;
-                  if (!e) return e;
-                  let s = JSON.parse(JSON.stringify(e));
-                  for (let e of s.organizations) {
-                    let s = D(e, ei.userDn);
-                    if (s) {
-                      ((r = s), (n = e));
-                      break;
-                    }
-                  }
-                  if (!r || !n) return e;
-                  for (let e of n.groups)
-                    e.members = e.members.filter((e) => e !== r.dn);
-                  let a = w(n, ei.toGroupDn);
-                  return (
-                    a && !a.members.includes(r.dn) && a.members.push(r.dn),
-                    (r.groups = [ei.toGroupDn]),
-                    s
-                  );
-                }),
-                W(!1));
-            }
+          eG = () => {
+            if (!ei.toGroupDn) return alert("Hedef grubu seçin.");
+            return saveDirectory(() => N.write("users/" + yDn(ei.userDn) + "/move",
+              "POST", {toGroupDn: ei.toGroupDn}), W, () => {
+                const group = eo.find(row => row.key === ei.toGroupDn);
+                selectNode("group", null, ei.toGroupDn, group?.org);
+              });
           },
           eU = async () => {
             if (!f) return;
@@ -822,7 +554,7 @@
                     }),
                   ],
                 }),
-                C &&
+                C && !R && !V && !B && !q &&
                   (0, s.jsx)("div", {
                     className: "error-box",
                     role: "alert",
@@ -1047,7 +779,7 @@
                               "organization" &&
                               f &&
                               (0, s.jsx)(O, {
-                                org: eb.node,
+                                org: eb.node, tree: f,
                                 onEdit: () => {
                                   var e;
                                   (ee({
@@ -1074,9 +806,9 @@
                               (0, s.jsx)(A, {
                                 org: eb.org,
                                 group: eb.node,
-                                usersInGroup: eb.org.users.filter((e) =>
-                                  eb.node.members.includes(e.dn),
-                                ),
+                                usersInGroup: f.organizations.flatMap(org => org.users).filter(user =>
+                                  eb.node.members.includes(user.dn) || eb.node.memberUids?.includes(user.uid)),
+
                                 onEdit: () => {
                                   var e, n;
                                   return (
@@ -1101,18 +833,13 @@
                               f &&
                               (0, s.jsx)(E, {
                                 org: eb.org,
-                                user: eb.node,
+                                user: eb.node, tree: f,
                                 onEdit: () =>
                                   ((e, n) => {
-                                    var r;
-                                    let s =
-                                      (null == (r = e.groups)
-                                        ? void 0
-                                        : r[0]) || "";
                                     (ea({
                                       dn: e.dn,
                                       organizationDn: n,
-                                      groupDn: s,
+                                      groupDns: directoryMemberships(e, f),
                                       uid: e.uid,
                                       givenName: e.givenName,
                                       sn: e.sn,
@@ -1124,7 +851,7 @@
                                       homeDirectory: e.homeDirectory,
                                       isActive: e.isActive,
                                       manualUidGid: !1,
-                                      manualHome: !1,
+                                      manualHome: Boolean(e.homeDirectory && e.homeDirectory !== "/home/" + e.uid),
                                     }),
                                       Z(!0));
                                   })(eb.node, eb.org.dn),
@@ -1142,7 +869,8 @@
             R &&
               (0, s.jsx)(P, {
                 title: Q.dn ? "Kuruluşu düzenle" : "Yeni kuruluş",
-                onClose: () => I(!1),
+                error: C,
+                onClose: () => { G(""); I(!1); },
                 children: (0, s.jsxs)("div", {
                   className: "space-y-3",
                   children: [
@@ -1186,7 +914,8 @@
             V &&
               (0, s.jsx)(P, {
                 title: en.dn ? "Grubu düzenle" : "Yeni grup",
-                onClose: () => _(!1),
+                error: C,
+                onClose: () => { G(""); _(!1); },
                 children: (0, s.jsxs)("div", {
                   className: "space-y-3",
                   children: [
@@ -1243,7 +972,8 @@
             B &&
               (0, s.jsxs)(P, {
                 title: es.dn ? "Kullanıcıyı düzenle" : "Yeni kullanıcı",
-                onClose: () => Z(!1),
+                error: C,
+                onClose: () => { G(""); Z(!1); },
                 children: [
                   (0, s.jsxs)("div", {
                     className: "grid grid-cols-1 md:grid-cols-2 gap-3",
@@ -1258,25 +988,22 @@
                           ea((e) => ({
                             ...e,
                             organizationDn: n || "",
-                            groupDn: "",
                           }));
                         },
                         children: el.map((e) =>
                           (0, s.jsx)(o.y, { children: e.label }, e.key),
                         ),
                       }),
-                      (0, s.jsx)(l.d, {
-                        label: "* Grup",
-                        isRequired: !0,
-                        selectedKeys: new Set(es.groupDn ? [es.groupDn] : []),
-                        onSelectionChange: (e) => {
-                          let n = Array.from(e)[0];
-                          ea((e) => ({ ...e, groupDn: n || "" }));
-                        },
-                        children: eo.map((e) =>
-                          (0, s.jsx)(o.y, { children: e.label }, e.key),
-                        ),
-                      }),
+                      (0, s.jsxs)("fieldset", {className:"pcy-check-field", children: [
+                        (0, s.jsx)("legend", {children:"Gruplar"}),
+                        !eo.length && (0, s.jsx)("small", {children:"Henüz grup eklenmemiş."}),
+                        eo.map(row => (0, s.jsxs)("label", {children:[
+                          (0, s.jsx)("input", {type:"checkbox", checked:es.groupDns.includes(row.key), onChange:event => {
+                            const on = event.target.checked;
+                            ea(old => ({...old, groupDns:on ? [...old.groupDns, row.key] : old.groupDns.filter(dn => dn !== row.key)}));
+                          }}), row.label,
+                        ]}, row.key)),
+                      ]}),
                       (0, s.jsx)(t.r, {
                         label: "* Kullanıcı adı (uid)",
                         isRequired: !0,
@@ -1439,7 +1166,7 @@
                                   onPress: () =>
                                     ea((e) => ({
                                       ...e,
-                                      manualHome: !1,
+                                      manualHome: Boolean(e.homeDirectory && e.homeDirectory !== "/home/" + e.uid),
                                       homeDirectory: eO,
                                     })),
                                   children: "Otomatik atamaya dön",
@@ -1485,7 +1212,6 @@
                         onPress: eC,
                         isDisabled:
                           !es.organizationDn ||
-                          !es.groupDn ||
                           !es.uid ||
                           !es.givenName ||
                           !es.sn,
@@ -1498,7 +1224,8 @@
             q &&
               (0, s.jsx)(P, {
                 title: "Kullanıcıyı taşı",
-                onClose: () => W(!1),
+                error: C,
+                onClose: () => { G(""); W(!1); },
                 children: (0, s.jsxs)("div", {
                   className: "space-y-3",
                   children: [
@@ -1509,14 +1236,7 @@
                         let n = Array.from(e)[0];
                         et((e) => ({ ...e, toGroupDn: n || "" }));
                       },
-                      children: (null !=
-                      (r =
-                        null == f
-                          ? void 0
-                          : f.organizations.flatMap((e) => e.groups))
-                        ? r
-                        : []
-                      ).map((e) => (0, s.jsx)(o.y, { children: e.name }, e.dn)),
+                      children: eo.map(row => (0, s.jsx)(o.y, {children: row.label}, row.key)),
                     }),
                     (0, s.jsxs)("div", {
                       className: "flex justify-end gap-2",
@@ -2026,6 +1746,7 @@
                       }),
                     ],
                   }),
+                  e.error && (0, s.jsx)("p", { className: "error-box", role: "alert", children: e.error }),
                   (0, s.jsx)("div", {
                     className: "flex-1 min-h-0 overflow-y-auto p-4",
                     children: a,
@@ -2150,7 +1871,7 @@
       }
       function O(e) {
         let {
-          org: n,
+          org: n, tree,
           onEdit: r,
           onDelete: a,
           onCreateGroup: i,
@@ -2332,11 +2053,7 @@
                                   }),
                                   (0, s.jsx)(g.w, { children: e.mail || "-" }),
                                   (0, s.jsx)(g.w, {
-                                    children: (e.groups || [])
-                                      .map((e) =>
-                                        e.split(",")[0].replace("cn=", ""),
-                                      )
-                                      .join(", "),
+                                    children: directoryGroupNames(e, tree),
                                   }),
                                 ],
                               },
@@ -2510,7 +2227,7 @@
       }
       function E(e) {
         var n, r;
-        let { org: a, user: i, onEdit: t, onMove: l, onDelete: o } = e;
+        let { org: a, user: i, tree, onEdit: t, onMove: l, onDelete: o } = e;
         return (0, s.jsxs)("div", {
           className: "space-y-4",
           children: [
@@ -2709,9 +2426,7 @@
                               children: "Gruplar:",
                             }),
                             " ",
-                            (i.groups || [])
-                              .map((e) => e.split(",")[0].replace("cn=", ""))
-                              .join(", ") || "-",
+                            directoryGroupNames(i, tree) || "-",
                           ],
                         }),
                       ],

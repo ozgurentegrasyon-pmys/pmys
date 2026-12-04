@@ -424,10 +424,10 @@
       const sources = [
         {
           key: "kullanici-atamalari",
-          label: "Kullanıcı atamaları",
+          label: "Politika atamaları",
           icon: "user-round-check",
           url: "policy/policy_assignments/",
-          subject: "Kullanıcı",
+          subject: "Hedef",
         },
         {
           key: "kullanici-sonuclari",
@@ -484,6 +484,8 @@
           row.action ||
           (s.key === "kullanici-atamalari" ? "policy_assigned" : "");
         const user = row.assigned_to_username || d.username || row.username;
+        const target = row.target_name || user;
+        const targetType = {users: "Kullanıcı", groups: "Grup", organizations: "Kuruluş"}[row.scope];
         const client =
           row.client_hostname ||
           d.hostname ||
@@ -500,7 +502,8 @@
         const details = [
           ["Tarih", when],
           ["Eylem", actionLabel(code)],
-          ["Kullanıcı", user],
+          [s.subject === "Hedef" ? "Hedef" : "Kullanıcı", s.subject === "Hedef" ? target : user],
+          ["Hedef türü", targetType],
           ["İstemci", client],
           [
             "İstemci UUID’si",
@@ -546,7 +549,7 @@
           id: row.id,
           code,
           when,
-          subject: s.subject === "Kullanıcı" ? user : client,
+          subject: s.subject === "Hedef" ? target : s.subject === "Kullanıcı" ? user : client,
           description:
             message ||
             policy ||

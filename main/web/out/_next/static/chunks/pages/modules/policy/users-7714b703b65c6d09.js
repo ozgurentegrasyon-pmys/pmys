@@ -284,12 +284,16 @@
           (user.username || "?").slice(0, 1).toLocaleUpperCase("tr-TR")
         );
       }
+      function groupLabel(group) {
+        return [group.name, group.organization_name].filter(Boolean).join(" · ");
+      }
       function fields(row, kind) {
         if (kind === "users")
           return [
             fullName(row),
             row.username,
             row.email,
+            row.organization_name,
             ...(row.groups || []).flatMap((g) => [g.name, g.organization_name]),
           ];
         return [row.name, row.description, row.organization_name];
@@ -351,6 +355,7 @@
                 first_name: row?.first_name || "",
                 last_name: row?.last_name || "",
                 email: row?.email || "",
+                organization: row?.organization ?? "",
                 group_ids: (row?.groups || []).map((g) => g.id),
               }
             : kind === "groups"
@@ -358,6 +363,7 @@
                   name: row?.name || "",
                   description: row?.description || "",
                   organization: row?.organization ?? "",
+                  users: row?.users || [],
                 }
               : { name: row?.name || "", description: row?.description || "" },
         );
@@ -402,7 +408,7 @@
               "/" +
               (row ? encodeURIComponent(row.id) + "/" : "");
             const body =
-              kind === "groups"
+              kind !== "organizations"
                 ? {
                     ...values,
                     organization:
@@ -434,11 +440,8 @@
             ["Ad", row.first_name],
             ["Soyad", row.last_name],
             ["E-posta", row.email],
-            ["Gruplar", unique((row.groups || []).map((g) => g.name))],
-            [
-              "Kuruluşlar",
-              unique((row.groups || []).map((g) => g.organization_name)),
-            ],
+            ["Gruplar", unique((row.groups || []).map(groupLabel))],
+            ["Kuruluş", row.organization_name],
             ["Durum", h(Status, { active: row.is_active })],
             [
               "Politikalar",
@@ -456,6 +459,21 @@
               h("div", { key }, h("dt", null, key), h("dd", null, val || "—")),
             ),
           );
+        }
+        function organizationField() {
+          return h(FormField, {label: "Kuruluş"}, h("select", {
+            "aria-label": "Kuruluş", value: values.organization, onChange: event => set("organization", event.target.value),
+          }, h("option", {value: ""}, "Kuruluş seçin"), data.organizations.map(org =>
+            h("option", {key: org.id, value: org.id}, org.name))));
+        }
+        function memberField(label, key, items, nameOf, empty) {
+          return h("fieldset", {className: "pcy-check-field"}, h("legend", null, label),
+            !items.length && h("small", null, empty),
+            items.map(item => h("label", {key: item.id},
+              h("input", {
+                type: "checkbox", checked: values[key].includes(item.id),
+                onChange: event => set(key, event.target.checked ? [...values[key], item.id] : values[key].filter(id => id !== item.id)),
+              }), nameOf(item))));
         }
         function form() {
           if (action === "delete")
@@ -484,33 +502,8 @@
                 field("last_name", "Soyad", { maxLength: 30 }),
               ),
               field("email", "E-posta", { type: "email", maxLength: 254 }),
-              h(
-                "fieldset",
-                { className: "pcy-check-field" },
-                h("legend", null, "Gruplar"),
-                data.groups.length
-                  ? data.groups.map((group) =>
-                      h(
-                        "label",
-                        { key: group.id },
-                        h("input", {
-                          type: "checkbox",
-                          checked: values.group_ids.includes(group.id),
-                          onChange: (e) =>
-                            set(
-                              "group_ids",
-                              e.target.checked
-                                ? [...values.group_ids, group.id]
-                                : values.group_ids.filter(
-                                    (id) => id !== group.id,
-                                  ),
-                            ),
-                        }),
-                        group.name,
-                      ),
-                    )
-                  : h("small", null, "Henüz grup eklenmemiş."),
-              ),
+              organizationField(),
+              memberField("Gruplar", "group_ids", data.groups, groupLabel, "Henüz grup eklenmemiş."),
             );
           return h(
             React.Fragment,
@@ -528,22 +521,9 @@
                 onChange: (e) => set("description", e.target.value),
               }),
             ),
-            kind === "groups" &&
-              h(
-                FormField,
-                { label: "Kuruluş" },
-                h(
-                  "select",
-                  {
-                    value: values.organization,
-                    onChange: (e) => set("organization", e.target.value),
-                  },
-                  h("option", { value: "" }, "Kuruluşa bağlı değil"),
-                  data.organizations.map((org) =>
-                    h("option", { key: org.id, value: org.id }, org.name),
-                  ),
-                ),
-              ),
+            kind === "groups" && organizationField(),
+            kind === "groups" && memberField("Üyeler", "users", data.users,
+              user => fullName(user) + " (@" + user.username + ")", "Henüz kullanıcı eklenmemiş."),
           );
         }
         return h(
@@ -675,17 +655,13 @@
                               h(
                                 "span",
                                 null,
-                                unique((row.groups || []).map((g) => g.name)) ||
+                                unique((row.groups || []).map(groupLabel)) ||
                                   "—",
                               ),
                               h(
                                 "small",
                                 null,
-                                unique(
-                                  (row.groups || []).map(
-                                    (g) => g.organization_name,
-                                  ),
-                                ),
+                                row.organization_name || "",
                               ),
                             ),
                           ),

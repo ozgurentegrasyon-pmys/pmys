@@ -247,7 +247,6 @@
       "use strict";
       require.r(exports);
       require.d(exports, { default: () => Rules });
-      const { canAssignPolicy } = require(81011);
       const {
         R,
         h,
@@ -266,7 +265,7 @@
         Values,
         useWrite,
       } = require(72100);
-      const { useState, useEffect, useRef } = R,
+      const { useState, useEffect } = R,
         root = "policy/policies/",
         all = "?paginate=false";
       const categories = [
@@ -279,8 +278,6 @@
           a.name.localeCompare(b.name, "tr", { numeric: true }),
         );
       const cat = (p, key) => key === "all" || !!p.is_cis === (key === "cis");
-      const fullName = (u) =>
-        [u.first_name, u.last_name].filter(Boolean).join(" ") || u.username;
       function Check({
         label,
         secondary,
@@ -551,277 +548,117 @@
           ),
         );
       }
-      function Assignment({ users, policies, onClose, done }) {
-        const [targets, setTargets] = useState([]),
+      function Assignment({ policies, onClose, done }) {
+        const [directory, setDirectory] = useState(null),
+          [loadError, setLoadError] = useState(""),
+          [revision, reload] = useState(0),
+          [targets, setTargets] = useState({ users: [], groups: [], organizations: [] }),
+          [scope, setScope] = useState("users"),
           [overrides, setOverrides] = useState({}),
-          [targetSearch, TS] = useState(""),
-          [policySearch, PS] = useState(""),
-          [scope, SS] = useState("users"),
-          [phase, setPhase] = useState("edit");
-        const { busy, error, run } = useWrite(),
-          progress = useRef({ users: new Set(), pairs: new Set() });
-        const selectedUsers = users.filter((u) => targets.includes(u.id));
-        const base = new Set(selectedUsers.flatMap((u) => (u.policies || []).map(String)));
-        const selected = policies.filter(
-          (p) => canAssignPolicy(p, base) && (overrides[p.id] ?? base.has(String(p.id))),
-        );
-        const picked = new Set(selected.map((p) => p.id));
-        const orgs = new Map(),
-          groups = new Map();
-        for (const u of users)
-          for (const g of u.groups || []) {
-            if (!groups.has(g.id))
-              groups.set(g.id, { id: g.id, name: g.name, members: new Set() });
-            groups.get(g.id).members.add(u.id);
-            if (g.organization != null) {
-              if (!orgs.has(g.organization))
-                orgs.set(g.organization, {
-                  id: g.organization,
-                  name: g.organization_name,
-                  members: new Set(),
-                });
-              orgs.get(g.organization).members.add(u.id);
+          [targetSearch, setTargetSearch] = useState(""),
+          [policySearch, setPolicySearch] = useState(""),
+          [review, setReview] = useState(false);
+        const { busy, error, run } = useWrite();
+        useEffect(() => {
+          const controller = new AbortController();
+          setLoadError("");
+          api("policy/targets/", { signal: controller.signal }).then((result) => {
+            if (!controller.signal.aborted) setDirectory(result);
+          }).catch((failure) => {
+            if (!controller.signal.aborted) setLoadError(failure.message);
+          });
+          return () => controller.abort();
+        }, [revision]);
+        const scopes = { users: "Kullanıcılar", groups: "Gruplar", organizations: "Kuruluşlar" };
+        const titleOf = (row) => row.name || row.username;
+        const hintOf = (kind, row) => kind === "users" ? row.username
+          : [kind === "groups" && row.organization_name, row.user_count + " kullanıcı"].filter(Boolean).join(" · ");
+        const chosen = Object.entries(targets).flatMap(([kind, ids]) =>
+          (directory?.[kind] || []).filter(row => ids.includes(row.id)));
+        const counts = new Map(), inherited = new Set();
+        for (const row of chosen) {
+          const direct = new Set(row.policies || []);
+          for (const id of direct) counts.set(id, (counts.get(id) || 0) + 1);
+          for (const id of row.effective_policies || []) if (!direct.has(id)) inherited.add(id);
+        }
+        const existingCount = id => counts.get(id) || 0;
+        const editable = policy => policy.agent_supported !== false || existingCount(policy.id) > 0;
+        const canAdd = policy => policy.agent_supported !== false;
+        const checked = id => overrides[id] ?? (chosen.length > 0 && existingCount(id) === chosen.length);
+        const mixed = id => overrides[id] == null && existingCount(id) > 0 && existingCount(id) < chosen.length;
+        const added = policies.filter(p => overrides[p.id] === true && existingCount(p.id) < chosen.length && canAdd(p));
+        const removed = policies.filter(p => overrides[p.id] === false && existingCount(p.id) > 0);
+        const changed = added.length + removed.length;
+        const cis = policies.filter(p => p.is_cis && editable(p));
+        const rows = (directory?.[scope] || []).filter(row =>
+          norm(titleOf(row) + " " + hintOf(scope, row)).includes(norm(targetSearch)));
+        const visible = policies.filter(p => norm(p.name).includes(norm(policySearch)));
+        function changeTarget(id, on) {
+          setTargets(old => ({ ...old, [scope]: on ? [...old[scope], id] : old[scope].filter(value => value !== id) }));
+        }
+        function changePolicies(items, on) {
+          setOverrides(old => {
+            const next = { ...old };
+            for (const policy of items) {
+              if (!canAdd(policy) && on) {
+                delete next[policy.id];
+              } else {
+                next[policy.id] = on;
+              }
             }
-          }
-        function toggle(ids, checked) {
-          setTargets((old) => {
-            const next = new Set(old);
-            for (const id of ids) {
-              if (checked) next.add(id);
-              else next.delete(id);
-            }
-            return [...next];
+            return next;
           });
         }
-        function toggleP(ids, checked) {
-          setOverrides((old) => ({
-            ...old,
-            ...Object.fromEntries(ids.map((id) => [id, checked])),
-          }));
-        }
-        const targetRows =
-          scope === "users"
-            ? users.map((u) => ({
-                id: u.id,
-                name: fullName(u),
-                hint: u.username,
-                members: [u.id],
-              }))
-            : Array.from(
-                (scope === "groups" ? groups : orgs).values(),
-                (item) => ({
-                  ...item,
-                  members: [...item.members],
-                  hint: item.members.size + " kullanıcı",
-                }),
-              );
-        const cis = policies.filter((p) => p.is_cis && canAssignPolicy(p, base));
-        const visiblePolicies = policies.filter((p) =>
-          norm(p.name).includes(norm(policySearch)),
-        );
         function apply() {
           run(async () => {
-            for (const u of selectedUsers) {
-              const existing = new Set((u.policies || []).map(String));
-              const ids = selected.filter(p => canAssignPolicy(p, existing)).map(p => p.id);
-              if (!progress.current.users.has(u.id)) {
-                await send("user/users/" + u.id + "/", "PATCH", {
-                  policies: ids,
-                });
-                progress.current.users.add(u.id);
-              }
-              for (const p of selected) {
-                if (p.agent_supported === false) continue;
-                const key = u.id + "/" + p.id;
-                if (progress.current.pairs.has(key)) continue;
-                await send("policy/policy_assignments/", "POST", {
-                  policy_id: p.id,
-                  assigned_to_id: u.id,
-                });
-                progress.current.pairs.add(key);
-              }
-            }
+            await send("policy/targets/", "PATCH", {
+              targets, add: added.map(p => p.id), remove: removed.map(p => p.id),
+            });
             done();
           });
         }
-        const review = phase === "review",
-          started = progress.current.users.size > 0;
-        return h(
-          Modal,
-          {
-            title: review ? "Atamayı onayla" : "Kullanıcılara politika ata",
-            wide: true,
-            busy,
-            onClose,
-          },
-          h(
-            "div",
-            { className: "pr-scroll" },
-            review
-              ? h(
-                  "div",
-                  { className: "pr-review" },
-                  h(
-                    "p",
-                    null,
-                    selected.length
-                      ? "Seçilen kullanıcıların politika listesi aşağıdaki kurallarla değiştirilecek."
-                      : "Seçilen kullanıcıların tüm politika atamaları kaldırılacak.",
-                  ),
-                  h(Values, {
-                    rows: [
-                      ["Kullanıcılar", selectedUsers.map(fullName).join(", ")],
-                      [
-                        "Politikalar",
-                        selected.map((p) => p.name).join(", ") || "Seçim yok",
-                      ],
-                    ],
-                  }),
-                )
-              : h(
-                  "div",
-                  { className: "pr-assign" },
-                  h(
-                    "section",
-                    null,
-                    h("h3", null, "Hedef seçimi"),
-                    h(
-                      "label",
-                      { className: "pr-field" },
-                      "Hedef türü",
-                      h(
-                        "select",
-                        {
-                          name: "target-type",
-                          value: scope,
-                          onChange: (e) => {
-                            SS(e.target.value);
-                            TS("");
-                          },
-                        },
-                        [
-                          ["users", "Kullanıcılar"],
-                          ["groups", "Gruplar"],
-                          ["orgs", "Kuruluşlar"],
-                        ].map(([v, l]) => h("option", { key: v, value: v }, l)),
-                      ),
-                    ),
-                    h(Search, {
-                      label: "Hedef ara",
-                      value: targetSearch,
-                      onChange: TS,
-                    }),
-                    h(
-                      "div",
-                      { className: "pr-picks" },
-                      targetRows
-                        .filter((row) =>
-                          norm(row.name + " " + row.hint).includes(
-                            norm(targetSearch),
-                          ),
-                        )
-                        .map((row) =>
-                          h(Check, {
-                            key: row.id,
-                            label: row.name,
-                            secondary: row.hint,
-                            selected: row.members.every((id) =>
-                              targets.includes(id),
-                            ),
-                            mixed:
-                              row.members.some((id) => targets.includes(id)) &&
-                              !row.members.every((id) => targets.includes(id)),
-                            onChange: (on) => toggle(row.members, on),
-                          }),
-                        ),
-                      !targetRows.filter((row) =>
-                        norm(row.name + " " + row.hint).includes(
-                          norm(targetSearch),
-                        ),
-                      ).length &&
-                        h("p", { className: "pr-empty" }, "Eşleşen hedef yok."),
-                    ),
-                  ),
-                  h(
-                    "section",
-                    null,
-                    h("h3", null, "Politika seçimi"),
-                    h(Search, {
-                      label: "Atanacak politika ara",
-                      value: policySearch,
-                      onChange: PS,
-                    }),
-                    cis.length > 0 &&
-                      h(Check, {
-                        label: "Tüm CIS politikaları",
-                        selected: cis.every((p) => picked.has(p.id)),
-                        mixed:
-                          cis.some((p) => picked.has(p.id)) &&
-                          !cis.every((p) => picked.has(p.id)),
-                        onChange: (on) =>
-                          toggleP(
-                            cis.map((p) => p.id),
-                            on,
-                          ),
-                      }),
-                    h(
-                      "div",
-                      { className: "pr-picks" },
-                      visiblePolicies.map((p) =>
-                        h(Check, {
-                          key: p.id,
-                          label: p.name,
-                          secondary: p.agent_supported === false ? "Bu ajan sürümü desteklemiyor." : p.is_cis ? "CIS" : "Diğer",
-                          disabled: !canAssignPolicy(p, base),
-                          selected: picked.has(p.id),
-                          onChange: (on) => toggleP([p.id], on),
-                        }),
-                      ),
-                      !visiblePolicies.length &&
-                        h(
-                          "p",
-                          { className: "pr-empty" },
-                          "Eşleşen politika yok.",
-                        ),
-                    ),
-                  ),
-                ),
-          ),
-          h(
-            Msg,
-            null,
-            error &&
-              (started
-                ? "Bazı atamalar kaydedildi. Kalan işlemler için yeniden deneyin. "
-                : "") + error,
-          ),
-          h(
-            "div",
-            { className: "pr-foot" },
-            h(
-              "span",
-              null,
-              targets.length + " kullanıcı · " + selected.length + " politika",
-            ),
-            h(Btn, {
-              label: review && !started ? "Geri" : "Vazgeç",
-              onClick: review && !started ? () => setPhase("edit") : onClose,
-              disabled: busy,
-            }),
-            h(Btn, {
-              label: busy
-                ? "Kaydediliyor…"
-                : review
-                  ? started
-                    ? "Kalan işlemleri tamamla"
-                    : "Atamayı kaydet"
-                  : "Atamayı incele",
-              tone: "primary",
-              onClick: review ? apply : () => setPhase("review"),
-              disabled: busy || !targets.length,
-            }),
-          ),
-        );
+        const names = list => list.map(row => row.name).join(", ");
+        return h(Modal, { title: review ? "Atamayı onayla" : "Politika ata", wide: true, busy, onClose },
+          h("div", { className: "pr-scroll" },
+            loadError && h(Msg, { retry: () => reload(n => n + 1) }, loadError),
+            !directory && !loadError && h("p", { role: "status" }, "Hedefler yükleniyor…"),
+            directory && (review ? h("div", { className: "pr-review" }, h(Values, { rows: [
+              ...Object.entries(scopes).filter(([key]) => targets[key].length).map(([key, label]) => [
+                label, directory[key].filter(row => targets[key].includes(row.id)).map(row =>
+                  key === "groups" && row.organization_name ? titleOf(row) + " (" + row.organization_name + ")" : titleOf(row)).join(", "),
+              ]),
+              ...(added.length ? [["Eklenecek politikalar", names(added)]] : []),
+              ...(removed.length ? [["Kaldırılacak politikalar", names(removed)]] : []),
+            ] })) : h("div", { className: "pr-assign" },
+              h("section", null, h("h3", null, "Hedef seçimi"),
+                h("label", { className: "pr-field" }, "Hedef türü",
+                  h("select", { name: "target-type", value: scope, onChange: e => { setScope(e.target.value); setTargetSearch(""); } },
+                    Object.entries(scopes).map(([key, label]) => h("option", { key, value: key }, label)))),
+                h(Search, { label: "Hedef ara", value: targetSearch, onChange: setTargetSearch }),
+                h("div", { className: "pr-picks" }, rows.map(row => h(Check, {
+                  key: row.id, label: titleOf(row), secondary: hintOf(scope, row),
+                  selected: targets[scope].includes(row.id), onChange: on => changeTarget(row.id, on),
+                })), !rows.length && h("p", { className: "pr-empty" }, "Eşleşen hedef yok."))),
+              h("section", null, h("h3", null, "Politikalar"),
+                h(Search, { label: "Politika ara", value: policySearch, onChange: setPolicySearch }),
+                h(Check, {
+                  label: "Tüm CIS politikaları", disabled: !chosen.length || !cis.length,
+                  selected: cis.length > 0 && cis.every(p => checked(p.id)),
+                  mixed: cis.some(p => checked(p.id) || mixed(p.id)) && !cis.every(p => checked(p.id)),
+                  onChange: on => changePolicies(cis, on),
+                }),
+                h("div", { className: "pr-picks" }, visible.map(p => h(Check, {
+                  key: p.id, label: p.name,
+                  secondary: [!canAdd(p) ? "Bu ajan sürümü desteklemiyor." : p.is_cis ? "CIS" : "Diğer",
+                    inherited.has(p.id) && "Grup veya kuruluş üzerinden geçerli"].filter(Boolean).join(" · "),
+                  disabled: !chosen.length || !editable(p), selected: checked(p.id), mixed: mixed(p.id),
+                  onChange: on => changePolicies([p], !canAdd(p) && mixed(p.id) ? false : on),
+                })), !visible.length && h("p", { className: "pr-empty" }, "Eşleşen politika yok.")))))),
+          h(Msg, null, error),
+          h("div", { className: "pr-foot" }, h("span", null, chosen.length + " hedef · " + changed + " değişiklik"),
+            h(Btn, { label: review ? "Geri" : "Vazgeç", onClick: review ? () => setReview(false) : onClose, disabled: busy }),
+            h(Btn, { label: busy ? "Kaydediliyor…" : review ? "Atamayı kaydet" : "Atamayı incele",
+              tone: "primary", onClick: review ? apply : () => setReview(true), disabled: busy || !chosen.length || !changed })));
       }
       async function readAll(path, signal) {
         let search = all;
@@ -864,12 +701,12 @@
           const ctl = new AbortController();
           P("");
           Promise.all(
-            [root, "policy/policy_types/", "user/users/"].map((p) =>
+            [root, "policy/policy_types/"].map((p) =>
               readAll(p, ctl.signal),
             ),
           )
-            .then(([rules, types, users]) => {
-              if (mounted) store({ rules: sorted(rules), types, users });
+            .then(([rules, types]) => {
+              if (mounted) store({ rules: sorted(rules), types });
             })
             .catch((e) => {
               if (mounted) P(e.message);
@@ -915,11 +752,11 @@
             {
               title: "Politikalar",
               description:
-                "Sistem kurallarını düzenleyin ve kullanıcılara atayın.",
+                "Sistem kuralları ve politika atamaları.",
               icon: "policies",
             },
             h(Btn, {
-              label: "Kullanıcılara ata",
+              label: "Politika ata",
               icon: "users-round",
               disabled: !data,
               onClick: () => open("assign"),
@@ -1089,7 +926,6 @@
             }),
           active?.mode === "assign" &&
             h(Assignment, {
-              users: data.users,
               policies: rules,
               onClose: () => {
                 A(null);
@@ -1097,7 +933,7 @@
               },
               done: () => {
                 A(null);
-                M("Kullanıcıların politika atamaları kaydedildi.");
+                M("Politika atamaları kaydedildi.");
                 refresh((n) => n + 1);
               },
             }),
