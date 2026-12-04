@@ -65,11 +65,19 @@
         b = s(914),
         k = s(2168),
         w = s(7717);
+      async function apiError(response, fallback) {
+        try {
+          const value = (await response.json()).detail;
+          if (typeof value === "string" && value.trim())
+            return new Error(value.trim());
+        } catch {}
+        return new Error(fallback + " (HTTP " + response.status + ").");
+      }
       let N = "/api/modules/policy",
         S = {
           async listClients() {
             let e = await fetch("".concat(N, "/laps/api/clients/"));
-            if (!e.ok) throw Error("clients load failed");
+            if (!e.ok) throw await apiError(e, "İstemci durumları alınamadı");
             return e.json();
           },
           async rotate(e) {
@@ -79,7 +87,7 @@
                 .concat(encodeURIComponent(e), "/rotate/"),
               { method: "POST" },
             );
-            if (!a.ok) throw Error(await a.text());
+            if (!a.ok) throw await apiError(a, "Yenileme isteği gönderilemedi");
             return a.json();
           },
           async bulkRotate(e) {
@@ -91,8 +99,14 @@
                 body: JSON.stringify({ keys: e }),
               },
             );
-            if (!a.ok) throw Error(await a.text());
-            return a.json();
+            if (!a.ok && a.status !== 400)
+              throw await apiError(a, "Toplu yenileme isteği gönderilemedi");
+            const result = await a.json();
+            if (!a.ok && !Array.isArray(result.errors))
+              throw new Error(
+                result.detail || "Toplu yenileme isteği gönderilemedi.",
+              );
+            return result;
           },
           async history(e) {
             let a = await fetch(
@@ -144,7 +158,9 @@
                 .concat(N, "/laps/api/clients/")
                 .concat(encodeURIComponent(e), "/accounts/"),
             );
-            return a.ok ? a.json() : [];
+            if (!a.ok)
+              throw await apiError(a, "Yönetilen hesap bilgisi alınamadı");
+            return a.json();
           },
           async clientEffectivePolicy(e) {
             let a = ""
@@ -195,9 +211,7 @@
               body: JSON.stringify(payload),
             });
             if (!response.ok)
-              throw new Error(
-                "Görüntüleme izni alınamadı (HTTP " + response.status + ").",
-              );
+              throw await apiError(response, "Görüntüleme izni alınamadı");
             return response.json();
           },
           async getSecretWithGrant(client, grant) {
@@ -211,12 +225,8 @@
                 headers: { "X-LAPS-Grant": grant },
               },
             );
-            if (response.status === 404 || response.status === 202)
-              throw new Error("Bu istemci için görüntülenecek parola yok.");
             if (response.status !== 200)
-              throw new Error(
-                "Parola görüntülenemedi (HTTP " + response.status + ").",
-              );
+              throw await apiError(response, "Parola görüntülenemedi");
             return response.json();
           },
         };
@@ -413,27 +423,115 @@
                 : "default",
             [ei.length, n, K],
           );
-        async function en() {
-          _(!0);
+        const revealInput = (0, i.useRef)(null),
+          rowsRef = (0, i.useRef)([]),
+          listRequest = (0, i.useRef)(0),
+          refreshing = (0, i.useRef)(false),
+          submitting = (0, i.useRef)(false),
+          [sending, setSending] = (0, i.useState)(false),
+          [notice, setNotice] = (0, i.useState)(""),
+          [listError, setListError] = (0, i.useState)("");
+        const detailClient =
+          O && (n.find((client) => client.uuid === O.uuid) || O);
+        function storeRows(rows) {
+          rowsRef.current = rows;
+          k(rows);
+        }
+        function canReveal(client) {
+          return (
+            !!client?.has_secret &&
+            client.rotation_status !== "pending" &&
+            !submitting.current
+          );
+        }
+        function rotationText(client) {
+          if (client.rotation_status === "pending")
+            return "Yenileme bekleniyor. Ajanın sonucu henüz gelmedi.";
+          if (client.rotation_status === "failed")
+            return (
+              "Yenileme başarısız. " +
+              (client.rotation_error || "Ajan parolayı doğrulayamadı.")
+            );
+          if (client.rotation_status === "completed" && client.has_secret)
+            return "Parola yenilendi ve ajan tarafından doğrulandı.";
+          return client.has_secret
+            ? ""
+            : "Ajan tarafından doğrulanmış parola yok.";
+        }
+        async function en(quiet = false) {
+          if (quiet && refreshing.current) return;
+          const request = ++listRequest.current;
+          refreshing.current = true;
+          if (!quiet) _(!0);
           try {
-            let e = await S.listClients();
-            k(e);
+            const rows = await S.listClients();
+            if (listRequest.current !== request) return;
+            if (!Array.isArray(rows))
+              throw new Error("İstemci durumları okunamadı.");
+            const before = rowsRef.current;
+            if (er.current.device) {
+              const current = rows.find(
+                (row) => row.uuid === er.current.device,
+              );
+              const previous = before.find(
+                (row) => row.uuid === er.current.device,
+              );
+              if (
+                !canReveal(current) ||
+                current.rotation_status !== previous?.rotation_status ||
+                current.expires_at !== previous?.expires_at
+              )
+                dismissReveal();
+            }
+            storeRows(rows);
+            setListError("");
+            const detailId = historyDevice.current;
+            if (
+              detailId &&
+              rows.some(
+                (row) =>
+                  row.uuid === detailId && row.rotation_status === "completed",
+              ) &&
+              before.some(
+                (row) =>
+                  row.uuid === detailId && row.rotation_status === "pending",
+              )
+            )
+              loadHistory(detailId);
+          } catch (error) {
+            if (listRequest.current !== request) return;
+            dismissReveal();
+            setListError(
+              error instanceof TypeError
+                ? "İstemci durumları alınamadı. Bağlantıyı kontrol edin."
+                : error.message,
+            );
           } finally {
-            _(!1);
+            if (listRequest.current === request) {
+              refreshing.current = false;
+              _(!1);
+            }
           }
         }
-        function eo(e) {
-          let a = G[e.uuid],
-            t = s.find((e) => e.id === a);
-          return [
-            {
-              account_name:
-                (null == t ? void 0 : t.account_name) || "Administrator",
-            },
-          ];
-        }
+        const waiting = n.some(
+          (client) => client.rotation_status === "pending",
+        );
+        (0, i.useEffect)(() => {
+          const refreshVisible = () => {
+            if (document.visibilityState !== "hidden") en(true);
+          };
+          const timer = setInterval(refreshVisible, waiting ? 3000 : 15000);
+          document.addEventListener("visibilitychange", refreshVisible);
+          return () => {
+            clearInterval(timer);
+            document.removeEventListener("visibilitychange", refreshVisible);
+          };
+        }, [waiting]);
         ((0, i.useEffect)(() => {
           en();
+          return () => {
+            listRequest.current += 1;
+          };
         }, []),
           (0, i.useEffect)(() => {
             O &&
@@ -442,10 +540,10 @@
                   let e = await S.clientAccounts(O.uuid);
                   I((a) => ({
                     ...a,
-                    [O.uuid]: (null == e ? void 0 : e.length) ? e : eo(O),
+                    [O.uuid]: Array.isArray(e) ? e : [],
                   }));
                 } catch (e) {
-                  I((e) => ({ ...e, [O.uuid]: eo(O) }));
+                  I((e) => ({ ...e, [O.uuid]: null }));
                 }
                 try {
                   var e;
@@ -490,6 +588,7 @@
         }, [n, N, A, V, E]);
         function clearReveal() {
           er.current.generation += 1;
+          er.current.device = null;
           er.current.expiresAt = 0;
           er.current.pending = false;
           $(null);
@@ -506,6 +605,11 @@
         }
         function openReveal(client, account = null) {
           dismissReveal();
+          const current = rowsRef.current.find(
+            (row) => row.uuid === client.uuid,
+          );
+          if (!canReveal(current)) return;
+          er.current.device = client.uuid;
           ex({ ...client, revealAccount: account });
           eh(true);
         }
@@ -519,15 +623,39 @@
         }
         async function copyReveal() {
           if (!isRevealCurrent()) return;
+          if (navigator.clipboard?.writeText) {
+            try {
+              await navigator.clipboard.writeText(Q.password);
+              return;
+            } catch {
+              if (!isRevealCurrent()) return;
+            }
+          }
+          const field = revealInput.current;
+          if (!field || !isRevealCurrent()) return;
+          const previous = document.activeElement;
+          const start = field.selectionStart;
+          const end = field.selectionEnd;
           try {
-            await navigator.clipboard.writeText(Q.password);
+            field.focus({ preventScroll: true });
+            field.select();
+            if (!document.execCommand("copy")) throw new Error();
           } catch {
             alert("Parola panoya kopyalanamadı.");
+          } finally {
+            field.setSelectionRange(start, end);
+            if (previous && previous !== field) previous.focus({ preventScroll: true });
           }
         }
         async function confirmReveal() {
           if (!em || er.current.pending || ej.trim().length < 8) return;
+          const current = rowsRef.current.find((row) => row.uuid === em.uuid);
+          if (!canReveal(current)) {
+            dismissReveal();
+            return;
+          }
           const generation = ++er.current.generation;
+          er.current.device = em.uuid;
           er.current.pending = true;
           ev(true);
           try {
@@ -579,6 +707,8 @@
                 error instanceof TypeError || error instanceof SyntaxError
                   ? "Parola sunucusundan yanıt alınamadı."
                   : error.message;
+              clearReveal();
+              ev(false);
               alert(message);
             }
           } finally {
@@ -624,60 +754,77 @@
           [ej, ep] = (0, i.useState)(""),
           [eg, ey] = (0, i.useState)(""),
           [ef, ev] = (0, i.useState)(!1),
-          eb = async (e) => {
-            if (
-              confirm(
-                "Bu istemcinin yerel yönetici parolası şimdi yenilensin mi?",
-              )
-            )
-              try {
-                dismissReveal();
-                await S.rotate(e);
-                await en();
-                await loadHistory(e);
-              } catch (e) {
-                alert(
-                  "Parola yenilenemedi: " +
-                    ((null == e ? void 0 : e.message) || e),
-                );
-              }
-          },
-          ek = async () => {
-            if (!ei.length) return alert("Bir istemci seçin.");
-            if (
-              confirm(
-                "".concat(
-                  ei.length,
-                  " istemcinin yerel yönetici parolası yenilensin mi?",
-                ),
-              )
-            )
-              try {
-                dismissReveal();
-                let a = await S.bulkRotate(ei);
-                if (!a.ok) {
-                  var e;
-                  let s =
-                    (null == (e = a.errors)
-                      ? void 0
-                      : e
-                          .map((e) => "".concat(e.key, ": ").concat(e.error))
-                          .join("\n")) || "Bilinmeyen hata";
-                  alert("Toplu işlem hataları:\n" + s);
-                }
-                await en();
-              } catch (e) {
-                alert(
-                  "Toplu işlem başarısız: " +
-                    ((null == e ? void 0 : e.message) || e),
-                );
-              }
-          },
           [history, setHistory] = (0, i.useState)(null),
           [focusHistory, setFocusHistory] = (0, i.useState)(false);
         const historyRequest = (0, i.useRef)(0),
           historySection = (0, i.useRef)(null),
           historyDevice = (0, i.useRef)(null);
+        async function requestRotation(selected, bulk = false) {
+          if (submitting.current) return;
+          const rows = rowsRef.current.filter(
+            (row) =>
+              selected.includes(row.uuid) && row.rotation_status !== "pending",
+          );
+          if (!rows.length) return;
+          const question = bulk
+            ? rows.length + " istemcinin yerel yönetici parolası yenilensin mi?"
+            : "Bu istemcinin yerel yönetici parolası şimdi yenilensin mi?";
+          if (!confirm(question)) return;
+          submitting.current = true;
+          setSending(true);
+          dismissReveal();
+          setNotice("");
+          try {
+            const ids = rows.map((row) => row.uuid);
+            const result = bulk
+              ? await S.bulkRotate(ids)
+              : await S.rotate(ids[0]);
+            if (!bulk && (!result.ok || !result.meta?.task_id))
+              throw new Error(
+                "Yenileme isteği doğrulanamadı. İstemci durumunu kontrol edin.",
+              );
+            const errors = Array.isArray(result.errors) ? result.errors : [];
+            const failed = new Set(errors.map((item) => String(item.key)));
+            const accepted = new Set(ids.filter((id) => !failed.has(id)));
+            ++listRequest.current;
+            refreshing.current = false;
+            _(!1);
+            storeRows(
+              rowsRef.current.map((row) =>
+                accepted.has(row.uuid)
+                  ? { ...row, rotation_status: "pending", rotation_error: "" }
+                  : row,
+              ),
+            );
+            const messages = [];
+            if (accepted.size)
+              messages.push(
+                bulk
+                  ? accepted.size +
+                      " istemci için yenileme isteği kabul edildi."
+                  : "Yenileme isteği kabul edildi.",
+              );
+            for (const item of errors) {
+              const target = rows.find((row) => row.uuid === item.key);
+              messages.push(
+                (target?.hostname || item.key) +
+                  ": " +
+                  (item.error || "İstek kabul edilmedi."),
+              );
+            }
+            setNotice(messages.join(" "));
+          } catch (error) {
+            dismissReveal();
+            setNotice(
+              error instanceof TypeError
+                ? "Yenileme isteği gönderilemedi. Bağlantıyı kontrol edin."
+                : error.message,
+            );
+          } finally {
+            submitting.current = false;
+            setSending(false);
+          }
+        }
         const selectedHistory = history?.device === O?.uuid ? history : null;
         function closeClient() {
           historyDevice.current = null;
@@ -688,6 +835,7 @@
         }
         function openClient(client, jumpToHistory = false) {
           dismissReveal();
+          setNotice("");
           historyDevice.current = client.uuid;
           U(client);
           q("");
@@ -764,7 +912,7 @@
                       "data-tone": "neutral",
                       color: "primary",
                       variant: "flat",
-                      onPress: en,
+                      onPress: () => en(),
                       isDisabled: w,
                       "aria-label": "Yenile",
                       children: w ? (0, t.jsx)(f.o, { size: "sm" }) : "Yenile",
@@ -835,6 +983,13 @@
                     }),
                   ],
                 }),
+                (notice || listError) &&
+                  (0, t.jsx)("p", {
+                    role: "status",
+                    "aria-live": "polite",
+                    className: "pcy-help",
+                    children: [notice, listError].filter(Boolean).join(" "),
+                  }),
                 ei.length > 0 &&
                   (0, t.jsxs)("div", {
                     className: "pcy-bulk",
@@ -855,7 +1010,14 @@
                         className: "pm-button",
                         color: el,
                         variant: "solid",
-                        onPress: ek,
+                        onPress: () => requestRotation(ei, true),
+                        isDisabled:
+                          sending ||
+                          !n.some(
+                            (row) =>
+                              ei.includes(row.uuid) &&
+                              row.rotation_status !== "pending",
+                          ),
                         "aria-label": "Seçilen parolaları yenile",
                         children: ["Seçilen parolaları yenile"],
                       }),
@@ -1009,42 +1171,51 @@
                                       }),
                                     }),
                                     (0, t.jsx)(x.w, {
-                                      children:
-                                        "ok" === a
-                                          ? (0, t.jsx)(j.R, {
-                                              className: "pcy-chip",
-                                              "data-tone": "success",
-                                              size: "sm",
-                                              color: "success",
-                                              variant: "flat",
-                                              children: "Geçerli",
-                                            })
-                                          : "soon" === a
+                                      children: (0, t.jsxs)("div", {
+                                        className: "pcy-cell-lines",
+                                        children: [
+                                          "ok" === a
                                             ? (0, t.jsx)(j.R, {
                                                 className: "pcy-chip",
-                                                "data-tone": "warning",
+                                                "data-tone": "success",
                                                 size: "sm",
-                                                color: "warning",
+                                                color: "success",
                                                 variant: "flat",
-                                                children:
-                                                  "Süresi yakında dolacak",
+                                                children: "Geçerli",
                                               })
-                                            : "expired" === a
+                                            : "soon" === a
                                               ? (0, t.jsx)(j.R, {
                                                   className: "pcy-chip",
-                                                  "data-tone": "danger",
+                                                  "data-tone": "warning",
                                                   size: "sm",
-                                                  color: "danger",
+                                                  color: "warning",
                                                   variant: "flat",
-                                                  children: "S\xfcresi doldu",
+                                                  children:
+                                                    "Süresi yakında dolacak",
                                                 })
-                                              : (0, t.jsx)(j.R, {
-                                                  className: "pcy-chip",
-                                                  "data-tone": "neutral",
-                                                  size: "sm",
-                                                  variant: "flat",
-                                                  children: "—",
-                                                }),
+                                              : "expired" === a
+                                                ? (0, t.jsx)(j.R, {
+                                                    className: "pcy-chip",
+                                                    "data-tone": "danger",
+                                                    size: "sm",
+                                                    color: "danger",
+                                                    variant: "flat",
+                                                    children: "S\xfcresi doldu",
+                                                  })
+                                                : (0, t.jsx)(j.R, {
+                                                    className: "pcy-chip",
+                                                    "data-tone": "neutral",
+                                                    size: "sm",
+                                                    variant: "flat",
+                                                    children: "—",
+                                                  }),
+                                          rotationText(e) &&
+                                            (0, t.jsx)("small", {
+                                              role: "status",
+                                              children: rotationText(e),
+                                            }),
+                                        ],
+                                      }),
                                     }),
                                     (0, t.jsx)(x.w, {
                                       children: C(e.last_seen),
@@ -1062,6 +1233,8 @@
                                             "data-tone": "neutral",
                                             size: "sm",
                                             variant: "bordered",
+                                            isDisabled:
+                                              sending || !canReveal(e),
                                             onPress: () => openReveal(e),
                                             children: "Parolayı göster",
                                           }),
@@ -1072,7 +1245,11 @@
                                               ? "success"
                                               : "warning",
                                             variant: "solid",
-                                            onPress: () => eb(e.uuid),
+                                            isDisabled:
+                                              sending ||
+                                              e.rotation_status === "pending",
+                                            onPress: () =>
+                                              requestRotation([e.uuid]),
                                             children: "Parolayı yenile",
                                           }),
                                           (0, t.jsx)(o.T, {
@@ -1113,6 +1290,7 @@
                     className: "flex items-center gap-2",
                     children: [
                       (0, t.jsx)("input", {
+                        ref: revealInput,
                         "aria-label": "Parola alanı",
                         className:
                           "border border-gray-200 dark:border-gray-800 rounded px-2 py-1 w-full bg-transparent",
@@ -1164,49 +1342,81 @@
                   closeClient();
                 },
                 children: [
+                  (notice || listError) &&
+                    (0, t.jsx)("p", {
+                      role: "status",
+                      className: "pcy-help",
+                      children: [notice, listError].filter(Boolean).join(" "),
+                    }),
+                  rotationText(detailClient) &&
+                    (0, t.jsx)("p", {
+                      role: "status",
+                      className: "pcy-help",
+                      children: rotationText(detailClient),
+                    }),
                   (0, t.jsx)(D, {
                     title: "İzlenen hesaplar",
                     children: (0, t.jsx)("div", {
                       className: "flex flex-col gap-2",
-                      children: (Y[O.uuid] || eo(O)).map((e, a) =>
-                        (0, t.jsxs)(
-                          "div",
-                          {
-                            className:
-                              "flex items-center justify-between border rounded-lg px-3 py-2",
-                            children: [
-                              (0, t.jsx)("div", {
-                                className: "font-medium",
-                                children: e.account_name,
-                              }),
-                              (0, t.jsxs)("div", {
-                                className: "flex gap-2",
-                                children: [
-                                  (0, t.jsx)(o.T, {
-                                    className: "pm-button",
-                                    "data-tone": "primary",
-                                    size: "sm",
-                                    color: "primary",
-                                    variant: "flat",
-                                    onPress: () =>
-                                      openReveal(O, e.account_name),
-                                    children: "G\xf6ster",
-                                  }),
-                                  (0, t.jsx)(o.T, {
-                                    className: "pm-button",
-                                    size: "sm",
-                                    color: O.is_active ? "success" : "warning",
-                                    variant: "solid",
-                                    onPress: () => eb(O.uuid),
-                                    children: "Parolayı yenile",
-                                  }),
-                                ],
-                              }),
-                            ],
-                          },
-                          a,
-                        ),
-                      ),
+                      children:
+                        Y[O.uuid] === undefined
+                          ? "Hesap bilgisi yükleniyor…"
+                          : Y[O.uuid] === null
+                            ? "Yönetilen hesap bilgisi alınamadı."
+                            : !Y[O.uuid].length
+                              ? "Yönetilecek hesap belirlenmedi. Bu istemciye bir LAPS politikası atayın."
+                              : Y[O.uuid].map((e, a) =>
+                                  (0, t.jsxs)(
+                                    "div",
+                                    {
+                                      className:
+                                        "flex items-center justify-between border rounded-lg px-3 py-2",
+                                      children: [
+                                        (0, t.jsx)("div", {
+                                          className: "font-medium",
+                                          children: e.account_name,
+                                        }),
+                                        (0, t.jsxs)("div", {
+                                          className: "flex gap-2",
+                                          children: [
+                                            (0, t.jsx)(o.T, {
+                                              className: "pm-button",
+                                              "data-tone": "primary",
+                                              size: "sm",
+                                              color: "primary",
+                                              variant: "flat",
+                                              isDisabled:
+                                                sending ||
+                                                !canReveal(detailClient),
+                                              onPress: () =>
+                                                openReveal(
+                                                  detailClient,
+                                                  e.account_name,
+                                                ),
+                                              children: "G\xf6ster",
+                                            }),
+                                            (0, t.jsx)(o.T, {
+                                              className: "pm-button",
+                                              size: "sm",
+                                              color: O.is_active
+                                                ? "success"
+                                                : "warning",
+                                              variant: "solid",
+                                              isDisabled:
+                                                sending ||
+                                                detailClient.rotation_status ===
+                                                  "pending",
+                                              onPress: () =>
+                                                requestRotation([O.uuid]),
+                                              children: "Parolayı yenile",
+                                            }),
+                                          ],
+                                        }),
+                                      ],
+                                    },
+                                    a,
+                                  ),
+                                ),
                     }),
                   }),
                   (0, t.jsxs)(D, {
@@ -1276,9 +1486,7 @@
                                 let e = await S.clientAccounts(O.uuid);
                                 I((a) => ({
                                   ...a,
-                                  [O.uuid]: (null == e ? void 0 : e.length)
-                                    ? e
-                                    : eo(O),
+                                  [O.uuid]: Array.isArray(e) ? e : [],
                                 }));
                               } catch (e) {}
                               try {
@@ -1606,8 +1814,8 @@
                                         }),
                                         (0, t.jsx)(o.T, {
                                           className: "pm-button pm-button-icon",
-                      "aria-label": "Sil",
-                      title: "Sil",
+                                          "aria-label": "Sil",
+                                          title: "Sil",
                                           "data-tone": "danger",
                                           size: "sm",
                                           color: "danger",
@@ -1761,10 +1969,26 @@
                         })),
                       children: [
                         (0, t.jsx)(y.y, { children: "Yok" }, "none"),
-                        (0, t.jsx)(y.y, { children: "Parolayı yenile" }, "reset"),
-                        (0, t.jsx)(y.y, { children: "Oturumu kapat" }, "logoff"),
-                        (0, t.jsx)(y.y, { children: "Yeniden başlat" }, "reboot"),
-                        (0, t.jsx)(y.y, { children: "Bilgisayarı kapat" }, "shutdown"),
+                        (0, t.jsx)(
+                          y.y,
+                          { children: "Parolayı yenile" },
+                          "reset",
+                        ),
+                        (0, t.jsx)(
+                          y.y,
+                          { children: "Oturumu kapat" },
+                          "logoff",
+                        ),
+                        (0, t.jsx)(
+                          y.y,
+                          { children: "Yeniden başlat" },
+                          "reboot",
+                        ),
+                        (0, t.jsx)(
+                          y.y,
+                          { children: "Bilgisayarı kapat" },
+                          "shutdown",
+                        ),
                       ],
                     }),
                     (0, t.jsx)(l.r, {
@@ -2420,21 +2644,51 @@
         i.useEffect(() => {
           const previous = document.activeElement;
           const panel = host.current;
-          const focusable = () => Array.from(panel.querySelectorAll('button:not([disabled]),input:not([disabled]),textarea:not([disabled]),select:not([disabled]),a[href],[tabindex="0"]')).filter(el => el.tabIndex >= 0 && !el.closest('[aria-hidden="true"],[inert]') && el.getClientRects().length);
-          focusable()[0]?.focus({preventScroll:true});
+          const focusable = () =>
+            Array.from(
+              panel.querySelectorAll(
+                'button:not([disabled]),input:not([disabled]),textarea:not([disabled]),select:not([disabled]),a[href],[tabindex="0"]',
+              ),
+            ).filter(
+              (el) =>
+                el.tabIndex >= 0 &&
+                !el.closest('[aria-hidden="true"],[inert]') &&
+                el.getClientRects().length,
+            );
+          focusable()[0]?.focus({ preventScroll: true });
           function handleKey(event) {
             const dialogs = document.querySelectorAll('[role="dialog"]');
-            if (dialogs[dialogs.length - 1] !== panel || event.defaultPrevented || document.querySelector('[role="listbox"]')) return;
-            if (event.key === "Escape") { event.preventDefault(); dismiss.current(); return; }
+            if (
+              dialogs[dialogs.length - 1] !== panel ||
+              event.defaultPrevented ||
+              document.querySelector('[role="listbox"]')
+            )
+              return;
+            if (event.key === "Escape") {
+              event.preventDefault();
+              dismiss.current();
+              return;
+            }
             if (event.key !== "Tab") return;
             const targets = focusable();
             if (!targets.length) return;
-            if (event.shiftKey && document.activeElement===targets[0]) {event.preventDefault(); targets.at(-1).focus();}
-            else if (!event.shiftKey && document.activeElement===targets.at(-1)) {event.preventDefault(); targets[0].focus();}
+            if (event.shiftKey && document.activeElement === targets[0]) {
+              event.preventDefault();
+              targets.at(-1).focus();
+            } else if (
+              !event.shiftKey &&
+              document.activeElement === targets.at(-1)
+            ) {
+              event.preventDefault();
+              targets[0].focus();
+            }
           }
-          document.addEventListener("keydown",handleKey);
-          return () => {document.removeEventListener("keydown",handleKey); if(previous?.isConnected)previous.focus({preventScroll:true});};
-        },[]);
+          document.addEventListener("keydown", handleKey);
+          return () => {
+            document.removeEventListener("keydown", handleKey);
+            if (previous?.isConnected) previous.focus({ preventScroll: true });
+          };
+        }, []);
         return host;
       }
       function M(e) {
@@ -2442,7 +2696,8 @@
         const dialogRef = useDirectoryDialog(s);
         return (0, t.jsxs)("div", {
           className: "fixed inset-0 z-50 flex items-center justify-center",
-          role: "dialog", ref: dialogRef,
+          role: "dialog",
+          ref: dialogRef,
           "aria-modal": true,
           "aria-label": a,
           children: [
@@ -2486,7 +2741,8 @@
         const dialogRef = useDirectoryDialog(s);
         return (0, t.jsxs)("div", {
           className: "fixed inset-0 z-50",
-          role: "dialog", ref: dialogRef,
+          role: "dialog",
+          ref: dialogRef,
           "aria-modal": true,
           "aria-label": a,
           children: [

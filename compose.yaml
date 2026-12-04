@@ -1,10 +1,10 @@
 name: pmys-control
 services:
   main:
-    image: cserma/pmys-main:0.1.1
+    image: cserma/pmys-main:0.1.2
     restart: unless-stopped
     environment:
-      PMYS_VERSION: 0.1.1
+      PMYS_VERSION: 0.1.2
       PMYS_PUBLIC_URL: ${PMYS_PUBLIC_URL:?Kurulum adresi eksik}
       PMYS_SETUP_TOKEN: ${PMYS_SETUP_TOKEN:?Kurulum anahtarı eksik}
     volumes:

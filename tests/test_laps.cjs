@@ -21,8 +21,20 @@ const files = fs
   .filter((file) => /^laps-[a-z0-9]+\.js$/.test(file));
 assert.equal(files.length, 1, "Arşivde tek bir LAPS sayfası bulunmalı");
 const source = fs.readFileSync(path.join(pages, files[0]), "utf8");
-const alice = { uuid: "client-a", hostname: "İstemci A", is_active: true },
-  bob = { uuid: "client-b", hostname: "İstemci B", is_active: true };
+const alice = {
+    uuid: "client-a",
+    hostname: "İstemci A",
+    is_active: true,
+    has_secret: true,
+    rotation_status: null,
+  },
+  bob = {
+    uuid: "client-b",
+    hostname: "İstemci B",
+    is_active: true,
+    has_secret: true,
+    rotation_status: null,
+  };
 const secret = {
   password: "SYNTHETIC-SECRET",
   account: "test-admin",
@@ -42,6 +54,10 @@ function harness() {
     copies: [],
     alerts: [],
     secretCalls: [],
+    clients: [{ ...alice }, { ...bob }],
+    rotations: [],
+    bulkRotations: [],
+    respond: null,
     grants: [],
     fetchSecret: async () => ({ ...secret }),
     fetchHistory: async () => [],
@@ -79,7 +95,7 @@ function harness() {
     },
   };
   const api = {
-    listClients: async () => [alice, bob],
+    listClients: async () => state.clients.map((row) => ({ ...row })),
     clientAccounts: async () => [
       { account_name: "test-admin" },
       { account_name: "other-account" },
@@ -102,7 +118,12 @@ function harness() {
     calls.push({ url, options });
     const route = new URL(url, "https://fixture.invalid").pathname;
     const parts = route.split("/").filter(Boolean);
+    if (state.respond) {
+      const response = await state.respond(parts, options);
+      if (response) return response;
+    }
     let data;
+    let status = 200;
     switch (parts.at(-1)) {
       case "clients":
         data = await api.listClients();
@@ -112,6 +133,20 @@ function harness() {
         break;
       case "effective-policy":
         data = await api.clientEffectivePolicy();
+        break;
+      case "rotate":
+        assert.equal(options.method, "POST");
+        state.rotations.push(parts.at(-2));
+        data = {
+          ok: true,
+          meta: { task_id: "fixture-task", status: "pending" },
+        };
+        status = 202;
+        break;
+      case "bulk-rotate":
+        assert.equal(options.method, "POST");
+        state.bulkRotations.push(JSON.parse(options.body).keys);
+        data = { ok: true, errors: [] };
         break;
       case "history":
         data = await state.fetchHistory(parts.at(-2));
@@ -128,12 +163,13 @@ function harness() {
       default:
         throw Error("Beklenmeyen test isteği: " + route);
     }
-    return { ok: true, status: 200, json: async () => data };
+    return { ok: true, status, json: async () => data };
   }
   const env = {
     console,
     fetch: fetchFixture,
     alert: (m) => state.alerts.push(m),
+    confirm: () => true,
     self: {},
     window: { ...dom },
     document: dom,
@@ -154,8 +190,8 @@ function harness() {
       timers.add(obj);
       return obj;
     },
-    setInterval: (f) => {
-      const obj = { f };
+    setInterval: (f, ms) => {
+      const obj = { f, ms };
       timers.add(obj);
       return obj;
     },
@@ -271,6 +307,13 @@ function harness() {
     approve,
     mount,
     detailReady,
+    async poll(ms) {
+      const timer = [...timers].find((t) => t.ms === ms);
+      assert(timer, "Durum sorgulaması için beklenen zamanlayıcı yok");
+      timer.f();
+      await pause();
+      render();
+    },
     render,
     find,
     button,
@@ -444,6 +487,205 @@ test("Geçmiş seçilen istemciye açılır ve geciken yanıt diğer istemcinin 
   assert(hasText("deneme-b"));
   assert(!hasText("deneme-a"));
   assert.deepEqual(h.state.grants, []);
+  assert.deepEqual(h.state.secretCalls, []);
+  h.close();
+});
+
+const hasText = (h, text) =>
+  h.nodes().some((node) => node.props.children === text);
+
+test("İlk parola ajan tarafından onaylanana kadar gösterilmez; istek ve sonuç ayrı görünür", async () => {
+  const h = harness();
+  h.state.clients[0].has_secret = false;
+  await h.mount();
+  assert(h.button("Parolayı göster").props.isDisabled);
+  assert(hasText(h, "Ajan tarafından doğrulanmış parola yok."));
+  await h.button("Parolayı yenile").props.onPress();
+  h.render();
+  assert.deepEqual(h.state.rotations, [alice.uuid]);
+  assert(hasText(h, "Yenileme isteği kabul edildi."));
+  assert(hasText(h, "Yenileme bekleniyor. Ajanın sonucu henüz gelmedi."));
+  assert(h.button("Parolayı yenile").props.isDisabled);
+  assert(h.button("Parolayı göster").props.isDisabled);
+  Object.assign(h.state.clients[0], {
+    rotation_status: "completed",
+    has_secret: true,
+  });
+  await h.poll(3000);
+  assert(hasText(h, "Parola yenilendi ve ajan tarafından doğrulandı."));
+  assert.equal(h.button("Parolayı göster").props.isDisabled, false);
+  assert.deepEqual(h.state.grants, []);
+  assert.deepEqual(h.state.secretCalls, []);
+  await h.open();
+  await h.approve();
+  assert.deepEqual(h.state.secretCalls, [alice.uuid]);
+  h.close();
+});
+
+test("Başka oturumun başlattığı yenileme görünür ve açık parola gizlenir", async () => {
+  const h = harness();
+  await h.mount();
+  await h.open();
+  await h.approve();
+  const copy = h.button("Kopyala").props.onPress;
+  h.state.clients[0].rotation_status = "pending";
+  await h.poll(15000);
+  assert(hasText(h, "Yenileme bekleniyor. Ajanın sonucu henüz gelmedi."));
+  assert(!h.nodes().some((node) => node.props.value === secret.password));
+  await copy();
+  assert.equal(h.state.copies.length, 0);
+  Object.assign(h.state.clients[0], {
+    rotation_status: "failed",
+    rotation_error: "Yerel hesap kullanımda değil.",
+  });
+  await h.poll(3000);
+  assert(hasText(h, "Yenileme başarısız. Yerel hesap kullanımda değil."));
+  assert.equal(h.button("Parolayı göster").props.isDisabled, false);
+  assert.equal(h.state.secretCalls.length, 1);
+  h.close();
+});
+
+test("Açık ayrıntıda yenilemenin sonucu güncellenir, istemci değişince diğer hesabı etkilemez", async () => {
+  const h = harness();
+  h.state.clients[0].has_secret = false;
+  await h.mount();
+  await h.detailReady();
+  const status = "Yenileme bekleniyor. Ajanın sonucu henüz gelmedi.";
+  await h.button("Parolayı yenile", 2).props.onPress();
+  h.render();
+  assert(
+    h
+      .nodes()
+      .some(
+        (node) =>
+          node.props.role === "status" && node.props.children === status,
+      ),
+  );
+  assert.equal(h.button("Göster").props.isDisabled, true);
+  Object.assign(h.state.clients[0], {
+    rotation_status: "failed",
+    rotation_error: "Hesap doğrulanamadı.",
+  });
+  await h.poll(3000);
+  assert(
+    h
+      .nodes()
+      .some(
+        (node) =>
+          node.props.role === "status" &&
+          node.props.children === "Yenileme başarısız. Hesap doğrulanamadı.",
+      ),
+  );
+  assert.equal(h.button("Göster").props.isDisabled, true);
+  await h.detailReady(1);
+  assert.equal(h.button("Göster").props.isDisabled, false);
+  assert.deepEqual(h.state.secretCalls, []);
+  h.close();
+});
+
+test("Sıraya kısmen alınan toplu yenilemede başarılı ve hatalı istemciler ayrılır", async () => {
+  const h = harness();
+  await h.mount();
+  for (const client of [alice, bob]) {
+    h.find(
+      (n) => n.props["aria-label"] === "seç " + client.hostname,
+    ).props.onValueChange(true);
+    h.render();
+  }
+  h.state.respond = (parts, options) => {
+    if (parts.at(-1) === "bulk-rotate") {
+      assert.deepEqual(JSON.parse(options.body).keys, [alice.uuid, bob.uuid]);
+      return {
+        ok: false,
+        status: 400,
+        json: async () => ({
+          ok: false,
+          errors: [{ key: bob.uuid, error: "İstemci kayıtlı değil." }],
+        }),
+      };
+    }
+  };
+  await h
+    .find((n) => n.props["aria-label"] === "Seçilen parolaları yenile")
+    .props.onPress();
+  h.render();
+  assert(
+    hasText(
+      h,
+      "1 istemci için yenileme isteği kabul edildi. İstemci B: İstemci kayıtlı değil.",
+    ),
+  );
+  assert(h.button("Parolayı yenile", 0).props.isDisabled);
+  assert.equal(h.button("Parolayı yenile", 1).props.isDisabled, false);
+  assert.deepEqual(h.state.secretCalls, []);
+  h.close();
+});
+
+test("Gösterme hatasında servis açıklaması korunur; yeni izin olmadan eski parola gösterilmez", async () => {
+  const h = harness();
+  await h.mount();
+  await h.open();
+  await h.approve();
+  assert(h.nodes().some((node) => node.props.value === secret.password));
+  h.state.respond = (parts) =>
+    parts.at(-1) === "secret" && {
+      ok: false,
+      status: 404,
+      json: async () => ({
+        detail:
+          "Ajan tarafından onaylanmış parola yok. Ajan sonucunu bekleyin.",
+      }),
+    };
+  await h.open();
+  await h.approve();
+  assert(
+    h.state.alerts.includes(
+      "Ajan tarafından onaylanmış parola yok. Ajan sonucunu bekleyin.",
+    ),
+  );
+  assert(!h.nodes().some((node) => node.props.value === secret.password));
+  h.close();
+});
+
+test("Sayfa bekleyen bir görevle açıldığında yalnız durumu sorgular", async () => {
+  const h = harness();
+  Object.assign(h.state.clients[0], {
+    has_secret: false,
+    rotation_status: "pending",
+  });
+  await h.mount();
+  assert(h.button("Parolayı göster").props.isDisabled);
+  assert(h.button("Parolayı yenile").props.isDisabled);
+  Object.assign(h.state.clients[0], {
+    has_secret: true,
+    rotation_status: "completed",
+  });
+  await h.poll(3000);
+  assert.equal(h.button("Parolayı göster").props.isDisabled, false);
+  assert.deepEqual(h.state.rotations, []);
+  assert.deepEqual(h.state.secretCalls, []);
+  h.close();
+});
+
+test("Hedef hesap tanımlı değilse ayrıntı varsayılan bir hesap veya işlem sunmaz", async () => {
+  const h = harness();
+  h.state.respond = (parts) =>
+    parts.at(-1) === "accounts" && {
+      ok: true,
+      status: 200,
+      json: async () => [],
+    };
+  await h.mount();
+  await h.detailReady();
+  assert(
+    hasText(
+      h,
+      "Yönetilecek hesap belirlenmedi. Bu istemciye bir LAPS politikası atayın.",
+    ),
+  );
+  assert(!hasText(h, "Administrator"));
+  assert(!hasText(h, "Göster"));
+  assert.deepEqual(h.state.rotations, []);
   assert.deepEqual(h.state.secretCalls, []);
   h.close();
 });
