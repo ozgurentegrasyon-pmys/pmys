@@ -302,6 +302,8 @@ function harness() {
   }
   return {
     state,
+    document: dom,
+    navigator: env.navigator,
     calls,
     open,
     approve,
@@ -687,5 +689,36 @@ test("Hedef hesap tanımlı değilse ayrıntı varsayılan bir hesap veya işlem
   assert(!hasText(h, "Göster"));
   assert.deepEqual(h.state.rotations, []);
   assert.deepEqual(h.state.secretCalls, []);
+  h.close();
+});
+
+test("HTTP üzerinden parola yalnız geçerli gösterim sırasında kopyalanır", async () => {
+  const h = harness();
+  delete h.navigator.clipboard;
+  await h.mount();
+  await h.open();
+  await h.approve();
+  const input = h.find((n) => n.props["aria-label"] === "Parola alanı");
+  const events = [];
+  input.props.ref.current = {
+    selectionStart: 2,
+    selectionEnd: 2,
+    focus() { events.push("focus"); },
+    select() { events.push("select"); },
+    setSelectionRange(start, end) { events.push([start, end]); },
+  };
+  h.document.activeElement = { focus() { events.push("restore"); } };
+  h.document.execCommand = (command) => {
+    assert.equal(command, "copy");
+    h.state.copies.push(input.props.value);
+    return true;
+  };
+  const copy = h.button("Kopyala").props.onPress;
+  await copy();
+  assert.deepEqual(events, ["focus", "select", [2, 2], "restore"]);
+  h.tick(2001, false);
+  await copy();
+  assert.deepEqual(h.state.copies, [secret.password]);
+  assert.deepEqual(h.state.alerts, []);
   h.close();
 });
