@@ -24,6 +24,8 @@ Bu sürümde ajan 116 hazır politikayı uygulayabilir. Desteklenenleri Politika
 
 Politika ve Yapay Zekâ birlikte kurulduğunda iki modülde aynı kullanıcı dizini, politika kataloğu ve istemci envanteri açılır. Yapay Zekâ’nın ekran kilidi ve parola süresi kuralları istemcideki oturum adına atanır.
 
+Sunucudaki sistem analizi modeli, Yapay Zekâ modülü açılırken arka planda yüklenir. **Sistem → Model deposu** bölümünde bellekte tutma süresini ayarlayabilirsiniz. `-1` modeli bellekte tutar, `10m` on dakika sonra boşaltır. `0` seçildiğinde model ilk istekle yüklenir ve yanıt tamamlanınca bellekten çıkar.
+
 ## Kaynak
 
 Panel bu depoda. Django modülleri, LDAP, RADIUS ve ajan kendi depolarında geliştirilir. Bu sürümün kaynaklarını birlikte almak için şu iki komutu çalıştırın.

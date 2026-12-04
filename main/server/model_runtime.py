@@ -406,7 +406,7 @@ def stage_model(host, spec, path, progress):
                     "model": name,
                     "messages": [{"role": "user", "content": "2 + 2 ="}],
                     "options": options,
-                    "keep_alive": params["keep_alive"],
+                    "keep_alive": -1 if params["keep_alive"] == "-1" else params["keep_alive"],
                     "stream": False,
                     "think": False,
                 },

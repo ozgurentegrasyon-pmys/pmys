@@ -203,10 +203,10 @@
               errors["param-" + field.key] = "Bir değer girin.";
             else if (
               field.key === "keep_alive" &&
-              !/^(?:0|[1-9][0-9]{0,5}[smh])$/.test(value.parameters[field.key])
+              !/^(?:-1|0|[1-9][0-9]{0,5}[smh])$/.test(value.parameters[field.key])
             )
               errors["param-" + field.key] =
-                "0 veya 30s, 2m, 1h gibi bir süre girin.";
+                "-1, 0 veya 2m gibi bir süre girin.";
             continue;
           }
           const numeric = Number(input);

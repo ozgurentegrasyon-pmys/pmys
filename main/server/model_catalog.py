@@ -58,8 +58,8 @@ def parameter_schema(module):
                 "key": "keep_alive",
                 "label": "Bellekte tutma süresi",
                 "type": "text",
-                "default": "2m",
-                "help": "Örneğin 30s, 2m veya 1h. Hemen boşaltmak için 0 girin.",
+                "default": "-1",
+                "help": "Sürekli hazır tutmak için -1, hemen boşaltmak için 0 veya 2m gibi bir süre girin.",
             }
         )
     else:
@@ -189,7 +189,7 @@ def validate_model(item):
     for f in schema:
         value = params[f["key"]]
         if f["type"] == "text":
-            ok = isinstance(value, str) and re.fullmatch(r"(?:0|[1-9][0-9]{0,5}[smh])", value)
+            ok = isinstance(value, str) and re.fullmatch(r"(?:-1|0|[1-9][0-9]{0,5}[smh])", value)
         else:
             ok = (
                 type(value) in ((int,) if f["type"] == "integer" else (int, float))

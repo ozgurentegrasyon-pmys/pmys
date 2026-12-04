@@ -752,6 +752,12 @@ async def proxy(module, path, request, template=False):
     for name in ("content-type", "accept", "x-requested-with", "referer", "range", "x-laps-grant"):
         if name in request.headers:
             headers[name] = request.headers[name]
+    if (
+        module == "ai" and path == "client/ai/chat/" and not template
+        and request.method == "POST" and headers.get("accept", "").lower().strip() == "application/x-ndjson"
+    ):
+        from .chat_proxy import stream_chat
+        return await stream_chat(request, target, headers, option("PMYS_AI_PROXY_TIMEOUT", 420))
     try:
         async with httpx.AsyncClient(
             timeout=option("PMYS_AI_PROXY_TIMEOUT", 420) if module == "ai" else option("PMYS_PROXY_TIMEOUT", 180), follow_redirects=False

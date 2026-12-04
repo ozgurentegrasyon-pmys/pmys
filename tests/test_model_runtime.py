@@ -75,3 +75,20 @@ class ModelFilesTest(TestCase):
             self.assertEqual(error.exception.status_code, 422)
             self.assertEqual(target.read_bytes(), b"existing cache entry")
             self.assertEqual(list(self.root.glob("*.part")), [])
+
+    def test_resident_model_profile_verifies_with_ollama_numeric_keep_alive(self):
+        from server.model_catalog import parameter_schema, validate_model
+
+        params = {field["key"]: field["default"] for field in parameter_schema("ai")}
+        spec = {
+            **self.spec, "id": "preload", "module": "ai", "title": "Model",
+            "ollama_name": "preload", "parameters": params,
+        }
+        self.assertEqual(validate_model(spec)["parameters"]["keep_alive"], "-1")
+        with patch.object(
+            self.runtime, "request_json",
+            side_effect=[{"modelfile": "FROM sha256-" + spec["sha256"]}, {"done": True, "message": {}}],
+        ) as send:
+            profile = self.runtime.stage_model("http://ollama:11434", spec, self.root, lambda *args: None)
+        self.assertEqual(send.call_args.args[2]["keep_alive"], -1)
+        self.assertEqual(profile["parameters"]["keep_alive"], "-1")
