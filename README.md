@@ -22,6 +22,8 @@ sed -n 's/^PMYS_SETUP_TOKEN=//p' .env
 
 Bu sürümde ajan 116 hazır politikayı uygulayabilir. Desteklenenleri Politika ekranından görebilirsiniz.
 
+Politika ve Yapay Zekâ birlikte kurulduğunda iki modülde aynı kullanıcı dizini, politika kataloğu ve istemci envanteri açılır. Yapay Zekâ’nın ekran kilidi ve parola süresi kuralları istemcideki oturum adına atanır.
+
 ## Kaynak
 
 Panel bu depoda. Django modülleri, LDAP, RADIUS ve ajan kendi depolarında geliştirilir. Bu sürümün kaynaklarını birlikte almak için şu iki komutu çalıştırın.

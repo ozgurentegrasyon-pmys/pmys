@@ -218,8 +218,16 @@
         return h("input", { ...props, type: "checkbox", ref, checked });
       }
       const { canAssignPolicy } = require(81011);
-      function ClientsPage() {
-        const clients = useLoad(() => readList("/client/clients/"), 15000);
+      const Inventory = React.lazy(() =>
+        import("/ui/istemci-envanteri-64964e200e3cd04d.js").then(({ createInventoryPage }) => ({
+          default: createInventoryPage(React, Layout, ClientsPage, "policy", require(81011).Icon),
+        })),
+      );
+      function Devices() {
+        return h(React.Suspense, { fallback: h("p", { role: "status" }, "İstemciler yükleniyor…") }, h(Inventory));
+      }
+      function ClientsPage({ records, reload, verify }) {
+        const clients = { records, reload };
         const policies = useLoad(() =>
           readList("/policy/policies/?paginate=false"),
         );
@@ -303,6 +311,20 @@
           const failed = [];
           setSaving(true);
           setOutcome(null);
+          try {
+            const current = await verify(changedTargets);
+            const signature = row => JSON.stringify((row.policies || []).map(item => Number(item.id)).sort((a,b) => a-b));
+            if (current.some((row,index) => signature(row) !== signature(changedTargets[index]))) {
+              throw new Error("Seçili istemcilerin atamaları değişti. Güncel listeyi kontrol edin.");
+            }
+          } catch (failure) {
+            setSaving(false);
+            setSelected(new Set());
+            setDraft(null);
+            setOutcome({ error:true, text:failure.message });
+            clients.reload();
+            return;
+          }
           for (const row of changedTargets) {
             try {
               await request(
@@ -448,17 +470,11 @@
           );
         }
         return h(
-          Layout,
+          React.Fragment,
           null,
           h(
             "section",
             { className: "pcy-page pcy-clients" },
-            h(PageHead, {
-              symbol: "monitor",
-              title: "İstemcilere politika atama",
-              description:
-                "İstemcileri seçin ve uygulanacak politikaları belirleyin.",
-            }),
             h(
               "div",
               { className: "pcy-client-layout" },
@@ -650,7 +666,7 @@
         );
       }
       require.r(exports);
-      require.d(exports, { default: () => ClientsPage });
+      require.d(exports, { default: () => Devices });
     },
     941: (module, exports, require) => {
       "use strict";

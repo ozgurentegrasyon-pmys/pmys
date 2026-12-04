@@ -237,6 +237,34 @@ class PanelContracts(TestCase):
             200,
         )
 
+    def test_ai_session_directory_follows_installed_modules(self):
+        from unittest.mock import AsyncMock
+        import httpx
+
+        device_id = self.device["device_id"]
+        headers = {"Authorization": "Bearer " + self.device["token"]}
+        with self.database.connection(True) as db:
+            previous = db.execute("SELECT modules FROM devices WHERE id=?", (device_id,)).fetchone()[0]
+            db.execute("UPDATE devices SET modules=? WHERE id=?", ('["ai"]', device_id))
+        self.addCleanup(self.restore_device_modules, device_id, previous)
+        for installed, shared in [(["ai"], False), (["ai", "policy"], True)]:
+            with self.subTest(installed=installed), patch.object(
+                self.database, "state", return_value=installed
+            ), patch("httpx.AsyncClient.post", new_callable=AsyncMock) as delivery:
+                delivery.return_value = httpx.Response(200)
+                response = self.client.post(
+                    "/api/agent/heartbeat",
+                    json={"inventory": {"users": ["session"]}, "telemetry": {"ai": {"shared_directory": True}}},
+                    headers=headers,
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["acknowledged"], ["ai"])
+                self.assertIs(delivery.await_args.kwargs["json"]["shared_directory"], shared)
+
+    def restore_device_modules(self, device_id, modules):
+        with self.database.connection(True) as db:
+            db.execute("UPDATE devices SET modules=? WHERE id=?", (modules, device_id))
+
     def test_heartbeat_accepts_legacy_payload(self):
         headers = {"Authorization": "Bearer " + self.device["token"]}
         self.assertEqual(

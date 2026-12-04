@@ -349,12 +349,13 @@
             pending = true;
             setBusy(true);
             const options = { signal: controller.signal };
-            const [totals, events] = await Promise.allSettled([
+            const [totals, events, inventory] = await Promise.allSettled([
               request("/api/modules/policy/internal/summary", options),
               request(
                 "/api/modules/policy/client/client_logs/?page=1",
                 options,
               ),
+              request("/api/devices", options),
             ]);
             if (controller.signal.aborted) return;
             const success = totals.status === "fulfilled";
@@ -364,9 +365,10 @@
                   ? events.value
                   : events.value.results
                 : null;
-            if (success) setSummary(totals.value);
+            const devices = inventory.status === "fulfilled" && Array.isArray(inventory.value) ? inventory.value : null;
+            setSummary({...success ? totals.value : {}, clients:devices?.length, active_clients:devices?.filter(row=>row.online).length});
             if (Array.isArray(eventRows)) setRecords(eventRows.slice(0, 5));
-            setErrors({ summary: !success, events: !Array.isArray(eventRows) });
+            setErrors({ summary: !success || !devices, events: !Array.isArray(eventRows) });
             setBusy(false);
             pending = false;
           }

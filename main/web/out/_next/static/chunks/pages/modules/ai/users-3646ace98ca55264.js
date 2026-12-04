@@ -15,7 +15,7 @@
       "use strict";
       const moduleUi = l(81011);
 
-      (l.r(s), l.d(s, { default: () => g }));
+      (l.r(s), l.d(s, { default: () => Page }));
       var a = l(7876),
         n = l(4232),
         t = l(7727),
@@ -56,7 +56,19 @@
         };
         return a.jsx("div", {className:"ai-dialog-layer",children:a.jsx("section",{className:"ai-native-dialog",role:"dialog","aria-modal":true,"aria-label":label,tabIndex:-1,ref:surface,onKeyDown:handleKeys,children})});
       }
-      function g() {
+      const recordsApi = l(931180);
+      function Page() {
+        return a.jsx(l(931180).DirectoryView, {kind:"users", Shared:l(5056).default, Local:g});
+      }
+      function g({integrated = false}) {
+        const [failed, setFailed] = (0, n.useState)({});
+        function loadList(path,setRows) {
+          return recordsApi.aiList(path).then(rows => {
+            setRows(rows);
+            setFailed(errors => ({...errors,[path]:false}));
+          }).catch(() => setFailed(errors => ({...errors,[path]:true})));
+        }
+
         var e, s;
         let [l, g] = (0, n.useState)(null),
           [y, v] = (0, n.useState)(null),
@@ -84,31 +96,19 @@
           }),
           [X, q] = (0, n.useState)({ name: "", description: "" }),
           F = () => {
-            fetch("".concat(f.tE, "/user/users/"))
-              .then((e) => e.json())
-              .then((e) => g((0, f.ij)(e)))
-              .catch((e) => console.error("Error fetching users:", e));
+            loadList("/user/users/",g);
           },
           L = () => {
-            fetch("".concat(f.tE, "/user/groups/"))
-              .then((e) => e.json())
-              .then((e) => v((0, f.ij)(e)))
-              .catch((e) => console.error("Error fetching groups:", e));
+            loadList("/user/groups/",v);
           },
           W = () => {
-            fetch("".concat(f.tE, "/user/organizations/"))
-              .then((e) => e.json())
-              .then((e) => N((0, f.ij)(e)))
-              .catch((e) => console.error("Error fetching organizations:", e));
+            loadList("/user/organizations/",N);
           };
         (0, n.useEffect)(() => {
           (F(),
             L(),
             W(),
-            fetch("".concat(f.tE, "/policy/policies/"))
-              .then((e) => e.json())
-              .then((e) => E((0, f.ij)(e)))
-              .catch((e) => console.error("Error fetching policies")));
+            loadList("/policy/policies/",E));
         }, []);
         let $ = async () => {
             try {
@@ -317,6 +317,7 @@
           };
         return (0, a.jsxs)(p.A, {
           children: [
+            Object.values(failed).some(Boolean) && a.jsx("p",{role:"alert",className:"pcy-error",children:"Oturum kayıtlarının bir bölümü alınamadı. Sayfayı yenileyerek tekrar deneyin."}),
             M &&
               (0, a.jsx)(FormDialog, {
                 label: "Kullanıcı bilgileri",
@@ -738,11 +739,11 @@
                       className: "pm-heading-copy",
                       children: [
                         (0, a.jsx)("h1", {
-                          children: "Kullanıcılar ve gruplar",
+                          children: integrated ? "Oturum kayıtları" : "Kullanıcılar ve gruplar",
                         }),
                         (0, a.jsx)("p", {
                           children:
-                            "Kullanıcı hesaplarını, grupları ve bağlı oldukları kuruluşları yönetin.",
+                            integrated ? "Yapay Zekâ modülünde kayıtlı oturum hesapları." : "Kullanıcı hesaplarını, grupları ve bağlı oldukları kuruluşları yönetin.",
                         }),
                       ],
                     }),
@@ -752,7 +753,7 @@
                         className: "pm-button",
                         "data-tone": "primary",
                         color: "primary",
-                        onPress: () => C(!0),
+                        hidden: integrated, isDisabled: integrated, onPress: () => C(!0),
                         children: [
                           (0, a.jsx)(moduleUi.Icon, { name: "plus", size: 16 }),
                           "Kullanıcı ekle",
@@ -960,7 +961,7 @@
                           className: "pm-button",
                           "data-tone": "primary",
                           color: "primary",
-                          onPress: () => _(!0),
+                          hidden: integrated, isDisabled: integrated, onPress: () => _(!0),
                           children: [
                             (0, a.jsx)(moduleUi.Icon, {
                               name: "plus",
@@ -1064,7 +1065,7 @@
                           className: "pm-button",
                           "data-tone": "primary",
                           color: "primary",
-                          onPress: () => A(!0),
+                          hidden: integrated, isDisabled: integrated, onPress: () => A(!0),
                           children: [
                             (0, a.jsx)(moduleUi.Icon, {
                               name: "plus",
@@ -1555,7 +1556,7 @@
     },
   },
   (e) => {
-    (e.O(0, [407, 577, 184, 40, 122, 70, 255, 729, 636, 593, 792], () =>
+    (e.O(0, [5401, 5402, 407, 577, 184, 40, 122, 70, 255, 729, 636, 593, 792], () =>
       e((e.s = 4497)),
     ),
       (_N_E = e.O()));

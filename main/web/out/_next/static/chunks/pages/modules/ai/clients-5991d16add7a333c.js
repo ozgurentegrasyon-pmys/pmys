@@ -13,7 +13,7 @@
       "use strict";
       const moduleUi = l(81011);
 
-      (l.r(s), l.d(s, { default: () => A }));
+      (l.r(s), l.d(s, { default: () => Devices }));
       var a = l(7876),
         n = l(4232),
         r = l(9701),
@@ -269,9 +269,19 @@
           l = ["localhost", "127.0.0.1"].includes(s.hostname);
         return "https:" === s.protocol || l ? s.toString() : null;
       }
-      function A() {
-        let [e, s] = (0, n.useState)(null),
-          [A, T] = (0, n.useState)(!0),
+      const Envanter = n.lazy(() =>
+        import("/ui/istemci-envanteri-64964e200e3cd04d.js").then(({ createInventoryPage }) => ({
+          default: createInventoryPage(n, z.A, A, "ai", moduleUi.Icon),
+        })),
+      );
+      function Devices() {
+        return n.createElement(n.Suspense, { fallback: n.createElement("p", { role: "status" }, "İstemciler yükleniyor…") }, n.createElement(Envanter));
+      }
+      function A({ records, verify }) {
+        const [filter, setFilter] = n.useState(null);
+        const identity = (item) => JSON.stringify([item.id, item.uuid, item.pmys_device_id]);
+        const e = filter ? records.filter(record => filter.has(identity(record))) : records;
+        let [A, T] = (0, n.useState)(!0),
           [R, B] = (0, n.useState)(""),
           [K, I] = (0, n.useState)(!1),
           [L, Y] = (0, n.useState)(null),
@@ -283,9 +293,13 @@
                   "".concat(S.tE, "/client/ai/query_clients/"),
                   { query: R },
                 );
-                e.data.results && (s(e.data.results), Y(e.data.explanation));
+                if (Array.isArray(e.data.results)) {
+                  setFilter(new Set(e.data.results.map(identity)));
+                  Y(e.data.explanation || "Sorgu sonuçları");
+                }
               } catch (e) {
-                console.error("AI Query Error:", e);
+                setFilter(null);
+                Y("Sorgu tamamlanamadı.");
               } finally {
                 I(!1);
               }
@@ -294,7 +308,17 @@
           { isOpen: V, onOpen: D, onOpenChange: G } = (0, m.j)(),
           { isOpen: W, onOpen: M, onOpenChange: Z } = (0, m.j)(),
           { isOpen: J, onOpen: H, onOpenChange: Q } = (0, m.j)(),
-          [$, ee] = (0, n.useState)(null),
+          [selectedDevice, ee] = (0, n.useState)(null),
+          $ = selectedDevice && records.find(row => identity(row) === identity(selectedDevice)),
+          openDevice = async (row, open) => {
+            try {
+              const [current] = await verify([row]);
+              ee(current);
+              open();
+            } catch (failure) {
+              alert(failure.message);
+            }
+          },
           [es, el] = (0, n.useState)(""),
           [ea, en] = (0, n.useState)(!1),
           [er, ei] = (0, n.useState)(null),
@@ -302,6 +326,7 @@
             if ($ && es.trim()) {
               (en(!0), ei(null));
               try {
+                await verify([$]);
                 let e = (
                     await w.A.post(
                       "".concat(S.tE, "/client/ai/simulate_package/"),
@@ -352,25 +377,14 @@
               }
             }
           },
-          eb = () => {
-            fetch("".concat(S.tE, "/client/clients/"))
-              .then((e) => e.json())
-              .then((e) => s((0, S.ij)(e)))
-              .catch((e) => console.error("Error fetching clients"));
-          };
+          eb = () => setFilter(null);
         return (
-          (0, n.useEffect)(() => {
-            eb();
-            let e = setInterval(() => {
-              eb();
-            }, 15e3);
-            return () => clearInterval(e);
-          }, []),
-          (0, a.jsxs)(z.A, {
+
+          (0, a.jsxs)(a.Fragment, {
             children: [
               (0, a.jsx)(u.Y, {
                 classNames: { body: "p-0", base: "max-w-none" },
-                isOpen: V,
+                isOpen: V && Boolean($),
                 size: "full",
                 onOpenChange: G,
                 children: (0, a.jsx)(j.g, {
@@ -427,11 +441,7 @@
                       (0, a.jsxs)("div", {
                         className: "pm-heading-copy",
                         children: [
-                          (0, a.jsx)("h1", { children: "İstemciler" }),
-                          (0, a.jsx)("p", {
-                            children:
-                              "Kayıtlı istemcilerin bağlantı durumunu inceleyin. Arama alanından sistem ölçümlerine göre sorgulayabilirsiniz.",
-                          }),
+                          (0, a.jsx)("h2", { children: "İstemci araçları" }),
                         ],
                       }),
                       (0, a.jsx)("div", {
@@ -547,12 +557,7 @@
                                                 size: "sm",
                                                 variant: "flat",
                                                 onPress: () => {
-                                                  (ee({
-                                                    uuid: e.uuid,
-                                                    hostname: e.hostname,
-                                                    ip_address: e.ip_address,
-                                                  }),
-                                                    D());
+                                                  openDevice(e, D);
                                                 },
                                                 children: "VNC",
                                               }),
@@ -563,12 +568,7 @@
                                                 size: "sm",
                                                 variant: "flat",
                                                 onPress: () => {
-                                                  (ee({
-                                                    uuid: e.uuid,
-                                                    hostname: e.hostname,
-                                                    ip_address: e.ip_address,
-                                                  }),
-                                                    M());
+                                                  openDevice(e, M);
                                                 },
                                                 children: "Süreçler",
                                               }),
@@ -579,14 +579,7 @@
                                                 size: "sm",
                                                 variant: "flat",
                                                 onPress: () => {
-                                                  (ee({
-                                                    uuid: e.uuid,
-                                                    hostname: e.hostname,
-                                                    ip_address: e.ip_address,
-                                                  }),
-                                                    el(""),
-                                                    ei(null),
-                                                    H());
+                                                  openDevice(e, () => { el(""); ei(null); H(); });
                                                 },
                                                 children: "Paket etkisi",
                                               }),
@@ -612,11 +605,11 @@
               (0, a.jsx)(C, {
                 clientUuid: (null == $ ? void 0 : $.uuid) || null,
                 hostname: (null == $ ? void 0 : $.hostname) || "",
-                isOpen: W,
+                isOpen: W && Boolean($),
                 onOpenChange: Z,
               }),
               (0, a.jsx)(u.Y, {
-                isOpen: J,
+                isOpen: J && Boolean($),
                 size: "2xl",
                 onOpenChange: Q,
                 children: (0, a.jsx)(j.g, {

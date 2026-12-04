@@ -259,7 +259,7 @@
       "use strict";
       const moduleUi = l(81011);
 
-      (l.r(a), l.d(a, { default: () => v }));
+      (l.r(a), l.d(a, { default: () => Page }));
       var s = l(7876),
         t = l(4232),
         r = l(7727),
@@ -302,7 +302,58 @@
         };
         return s.jsx("div", {className:"ai-dialog-layer",children:s.jsx("section",{className:"ai-native-dialog",role:"dialog","aria-modal":true,"aria-label":label,tabIndex:-1,ref:surface,onKeyDown:handleKeys,children})});
       }
-      function v() {
+      const recordsApi = l(931180);
+      function Page() {
+        return s.jsx(l(931180).DirectoryView, {kind:"policies", Shared:l(2272).default, Local:v});
+      }
+      async function writeSession(path, data) {
+        const response = await fetch("/api/modules/ai/user/users/" + path + "/", {
+          method:"POST", credentials:"same-origin",
+          headers:{"Content-Type":"application/json",Accept:"application/json"},
+          body:JSON.stringify(data),
+        });
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : "İşlem kaydedilemedi.");
+        return body;
+      }
+      function SessionTarget({onSave}) {
+        const [username, setUsername] = t.useState("");
+        const [message, setMessage] = t.useState("");
+        const [error, setError] = t.useState("");
+        const [saving, setSaving] = t.useState(false);
+        const busy = t.useRef(false);
+        async function save(event) {
+          event.preventDefault();
+          if (!username.trim() || busy.current) return;
+          busy.current = true;
+          setSaving(true); setError(""); setMessage("");
+          try {
+            const account = await writeSession("session-target", {username:username.trim()});
+            await onSave();
+            setUsername("");
+            setMessage(account.username + (account.created ? " oturum hedeflerine eklendi." : " zaten oturum hedeflerinde."));
+          } catch (ex) { setError(ex.message || "Oturum hedefi kaydedilemedi."); }
+          finally {busy.current = false; setSaving(false);}
+        }
+        return s.jsxs("details",{className:"pm-session-target",children:[
+          s.jsx("summary",{children:"Oturum hedefi ekle"}),
+          s.jsxs("form",{onSubmit:save,children:[
+            s.jsxs("label",{children:["İstemcideki oturum adı",s.jsx("input",{value:username,maxLength:150,required:true,autoCapitalize:"none",spellCheck:false,onChange:event=>setUsername(event.target.value)})]}),
+            s.jsx("button",{type:"submit",className:"pm-button","data-tone":"primary",disabled:saving||!username.trim(),children:saving?"Kaydediliyor…":"Hedefi ekle"}),
+          ]}),
+          error && s.jsx("p",{role:"alert",children:error}),
+          message && s.jsx("p",{role:"status",children:message}),
+        ]});
+      }
+      function v({integrated = false}) {
+        const [failed, setFailed] = (0, t.useState)({});
+        function loadList(path,setRows) {
+          return recordsApi.aiList(path).then(rows => {
+            setRows(rows);
+            setFailed(errors => ({...errors,[path]:false}));
+          }).catch(() => setFailed(errors => ({...errors,[path]:true})));
+        }
+
         var e;
         let [a, l] = (0, t.useState)(null),
           [v, N] = (0, t.useState)(null),
@@ -321,16 +372,10 @@
             policy_type: "",
           }),
           V = () => {
-            fetch("".concat(j.tE, "/policy/policies/"))
-              .then((e) => e.json())
-              .then((e) => l((0, j.ij)(e)))
-              .catch((e) => console.error("Error fetching policies"));
+            loadList("/policy/policies/",l);
           },
           I = () => {
-            fetch("".concat(j.tE, "/user/users/"))
-              .then((e) => e.json())
-              .then((e) => P((0, j.ij)(e)))
-              .catch((e) => console.error("Error fetching users"));
+            return loadList("/user/users/",P);
           };
         ((0, t.useEffect)(() => {
           if (U && v) {
@@ -340,10 +385,7 @@
         }, [U, v]),
           (0, t.useEffect)(() => {
             (V(),
-              fetch("".concat(j.tE, "/policy/policy_types/"))
-                .then((e) => e.json())
-                .then((e) => N((0, j.ij)(e)))
-                .catch((e) => console.error("Error fetching policy types")),
+              loadList("/policy/policy_types/",N),
               I());
           }, []));
         let $ = async () => {
@@ -407,25 +449,7 @@
             if (0 === e.length)
               return void alert("En az bir kullanıcı se\xe7melisiniz.");
             try {
-              for (let l of e)
-                if (
-                  !(
-                    await fetch(
-                      "".concat(j.tE, "/user/users/").concat(l, "/"),
-                      {
-                        method: "PATCH",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ policies: a }),
-                      },
-                    )
-                  ).ok
-                )
-                  throw Error(
-                    "".concat(
-                      l,
-                      " numaralı kullanıcı i\xe7in atama kaydedilemedi.",
-                    ),
-                  );
+              await writeSession("session-rules", {user_ids:e.map(Number),policy_ids:a.map(Number)});
             } catch (e) {
               (I(),
                 (0, d.$U)({
@@ -494,6 +518,7 @@
           );
         return (0, s.jsxs)(b.A, {
           children: [
+            Object.values(failed).some(Boolean) && s.jsx("p",{role:"alert",className:"pcy-error",children:"Oturum kayıtlarının bir bölümü alınamadı. Sayfayı yenileyerek tekrar deneyin."}),
             M &&
               (0, s.jsx)(FormDialog, {
                 label: U ? "Politikayı düzenle" : "Yeni politika",
@@ -637,15 +662,16 @@
                 (0, s.jsxs)("div", {
                   className: "pm-heading-copy",
                   children: [
-                    (0, s.jsx)("h1", { children: "Politikalar" }),
+                    (0, s.jsx)("h1", { children: "Ekran kilidi ve parola" }),
                     (0, s.jsx)("p", {
                       children:
-                        "Kuruluş, grup veya kullanıcı seçerek tanımlı politikaları atayın.",
+                        "Seçtiğiniz kurallar, bu adla oturum açılan istemcilerde uygulanır.",
                     }),
                   ],
                 }),
               ],
             }),
+            integrated && s.jsx(SessionTarget,{onSave:I}),
             (0, s.jsxs)("section", {
               className: "ai-targets",
               children: [
@@ -904,7 +930,7 @@
                 onPress: () => {
                   F(z, D);
                 },
-                children: "Politikaları ata",
+                children: "Kuralları ata",
               }),
             }),
             (0, s.jsx)(c.y, { className: "my-6" }),
@@ -930,7 +956,7 @@
                               name: "plus",
                               size: 16,
                             }),
-                            "Politika ekle",
+                            "Kural ekle",
                           ],
                         }),
                       ],
@@ -942,7 +968,7 @@
                     "pm-card inline-block w-full overflow-x-auto shadow rounded-2xl border border-gray-200 overflow-y-auto max-h-150",
                   children: [
                     (0, s.jsxs)(u.j, {
-                      "aria-label": "Politikalar tablosu",
+                      "aria-label": "Oturum kuralları tablosu",
                       children: [
                         (0, s.jsxs)(p.X, {
                           children: [
@@ -1084,7 +1110,7 @@
     },
   },
   (e) => {
-    (e.O(0, [407, 577, 184, 40, 122, 70, 255, 729, 636, 593, 792], () =>
+    (e.O(0, [5401, 5403, 407, 577, 184, 40, 122, 70, 255, 729, 636, 593, 792], () =>
       e((e.s = 2301)),
     ),
       (_N_E = e.O()));

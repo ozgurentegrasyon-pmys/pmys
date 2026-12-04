@@ -285,49 +285,40 @@
         i = l(4232),
         d = l(6493),
         u = l(588);
+      const records = l(931180);
       function h() {
-        let [e, a] = (0, i.useState)([]),
-          [l, s] = (0, i.useState)([]),
-          [h, m] = (0, i.useState)(0),
-          [x, f] = (0, i.useState)(!0),
-          [v, p] = (0, i.useState)("");
+        const [users, setUsers] = (0, i.useState)(null);
+        const [devices, setDevices] = (0, i.useState)(null);
+        const [warnings, setWarnings] = (0, i.useState)(null);
+        const [busy, setBusy] = (0, i.useState)(true);
+        const [problem, setProblem] = (0, i.useState)("");
         (0, i.useEffect)(() => {
-          let e = !0;
-          async function l() {
-            try {
-              let [l, t, r] = await Promise.all([
-                (0, u.x6)("/user/users/"),
-                (0, u.x6)("/client/clients/"),
-                (0, u.x6)("/client/client_logs/?action=SECURITY_ALERT"),
-              ]);
-              if (!e) return;
-              (a((0, u.ij)(l)),
-                s((0, u.ij)(t)),
-                m(
-                  (0, u.ij)(r).filter((e) => {
-                    var a;
-                    return (
-                      (null == (a = e.details) ? void 0 : a.alert_type) ===
-                      "disk_failure"
-                    );
-                  }).length,
-                ),
-                p(""));
-            } catch (a) {
-              e && p(a instanceof Error ? a.message : "Veriler alınamadı.");
-            } finally {
-              e && f(!1);
-            }
+          const controller = new AbortController();
+          const signal = controller.signal;
+          let timer;
+          async function refresh() {
+            const [directory, inventory, alerts] = await Promise.allSettled([
+              records.userTotals(signal), records.read("/api/devices", signal),
+              records.read("/api/modules/ai/client/client_logs/?action=SECURITY_ALERT", signal)
+            ]);
+            if (signal.aborted) return;
+            const missing = [];
+            setUsers(directory.status === "fulfilled" ? directory.value : null);
+            if (directory.status !== "fulfilled") missing.push("Kullanıcı sayısı");
+            const rows = inventory.status === "fulfilled" && Array.isArray(inventory.value) ? inventory.value : null;
+            setDevices(rows);
+            if (!rows) missing.push("İstemci envanteri");
+            const events = alerts.status === "fulfilled" ? (Array.isArray(alerts.value) ? alerts.value : alerts.value.results) : null;
+            setWarnings(Array.isArray(events) ? events.filter(row => row.details?.alert_type === "disk_failure").length : null);
+            if (!Array.isArray(events)) missing.push("Disk uyarıları");
+            setProblem(missing.length ? missing.join(", ") + " alınamadı." : "");
+            setBusy(false);
+            timer = setTimeout(refresh, 30000);
           }
-          l();
-          let t = setInterval(l, 3e4);
-          return () => {
-            ((e = !1), clearInterval(t));
-          };
+          refresh();
+          return () => {controller.abort(); clearTimeout(timer);};
         }, []);
-        let b = l.filter((e) => "Online" === e.status).length,
-          g = e.filter((e) => e.is_active).length,
-          y = (e) => (x ? "—" : e);
+        const online = devices?.filter(row => row.online).length;
         return (0, t.jsxs)(d.A, {
           children: [
             (0, t.jsxs)("header", {
@@ -361,15 +352,15 @@
                 }),
               ],
             }),
-            v &&
+            problem &&
               (0, t.jsx)("div", {
                 className: "error-box",
                 role: "alert",
-                children: v,
+                children: problem,
               }),
             (0, t.jsxs)("div", {
               className: "pm-metric-grid stat-grid",
-              "aria-busy": x,
+              "aria-busy": busy,
               children: [
                 (0, t.jsxs)(r(), {
                   "data-tone": "info",
@@ -377,9 +368,9 @@
                   href: "/modules/ai/clients/",
                   children: [
                     (0, t.jsx)("span", { children: "Toplam istemci" }),
-                    (0, t.jsx)("strong", { children: y(l.length) }),
+                    (0, t.jsx)("strong", { children: devices?.length ?? "—" }),
                     (0, t.jsx)("small", {
-                      children: "Bu modüle kayıtlı cihazlar",
+                      children: "Merkeze kayıtlı cihazlar",
                     }),
                     (0, t.jsx)(moduleUi.Icon, {
                       className: "pm-metric-icon",
@@ -394,11 +385,9 @@
                   href: "/modules/ai/clients/",
                   children: [
                     (0, t.jsx)("span", { children: "\xc7evrimi\xe7i istemci" }),
-                    (0, t.jsx)("strong", { children: y(b) }),
+                    (0, t.jsx)("strong", { children: online ?? "—" }),
                     (0, t.jsx)("small", {
-                      children: x
-                        ? "Veriler y\xfckleniyor"
-                        : "".concat(l.length - b, " cihaz çevrimdışı"),
+                      children: devices ? (devices.length-online) + " cihaz çevrimdışı" : "Bağlantı durumu",
                     }),
                     (0, t.jsx)(moduleUi.Icon, {
                       className: "pm-metric-icon",
@@ -414,7 +403,7 @@
                   children: [
                     (0, t.jsx)("span", { children: "Etkin kullanıcı" }),
                     (0, t.jsx)("strong", {
-                      children: y("".concat(g, " / ").concat(e.length)),
+                      children: users ? users.active+" / "+users.total : "—",
                     }),
                     (0, t.jsx)("small", {
                       children: "Kayıtlı kullanıcı hesapları",
@@ -432,7 +421,7 @@
                   href: "/modules/ai/logs/?tab=client_audit_logs",
                   children: [
                     (0, t.jsx)("span", { children: "Disk uyarısı" }),
-                    (0, t.jsx)("strong", { children: y(h) }),
+                    (0, t.jsx)("strong", { children: warnings ?? "—" }),
                     (0, t.jsx)("small", {
                       children:
                         "Son güvenlik kayıtlarındaki disk arızası uyarıları",
@@ -845,6 +834,6 @@
     },
   },
   (e) => {
-    (e.O(0, [407, 577, 636, 593, 792], () => e((e.s = 5359))), (_N_E = e.O()));
+    (e.O(0, [5401, 407, 577, 636, 593, 792], () => e((e.s = 5359))), (_N_E = e.O()));
   },
 ]);

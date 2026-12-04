@@ -494,18 +494,22 @@ async def heartbeat(body: Heartbeat, request: Request):
             )
         ]
     acknowledged = []
+    shared_directory = "ai" in enabled and "policy" in database.state("installed_modules", [])
     async with httpx.AsyncClient(timeout=option("PMYS_HEARTBEAT_TIMEOUT", 25)) as client:
 
         async def deliver(module):
+            payload = {
+                "device_id": device["id"],
+                "inventory": inventory,
+                "telemetry": telemetry.get(module, {}),
+            }
+            if module == "ai":
+                payload["shared_directory"] = shared_directory
             try:
                 response = await client.post(
                     settings.module_url(module) + "/internal/agent/heartbeat",
                     headers={"X-PMYS-Internal": settings.INTERNAL_TOKEN},
-                    json={
-                        "device_id": device["id"],
-                        "inventory": inventory,
-                        "telemetry": telemetry.get(module, {}),
-                    },
+                    json=payload,
                 )
                 if response.is_success:
                     acknowledged.append(module)
