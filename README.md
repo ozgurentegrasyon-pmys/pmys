@@ -1,13 +1,13 @@
 # PMYS
 
-Pardus istemcileri için merkezi yönetim paneli. Panelden cihaz kaydı, politika, ağ erişimi, uyumluluk ve sistem ölçümlerini yönetebilirsiniz. [0.1.7 sürüm notları](https://github.com/ozgurentegrasyon-pmys/pmys/releases/tag/v0.1.7) · [Docker Hub](https://hub.docker.com/r/cserma/pmys-main)
+Pardus istemcileri için merkezi yönetim paneli. Panelden cihaz kaydı, politika, ağ erişimi, uyumluluk ve sistem ölçümlerini yönetebilirsiniz. [0.1.7-1 sürüm notları](https://github.com/ozgurentegrasyon-pmys/pmys/releases/tag/v0.1.7-1) · [Docker Hub](https://hub.docker.com/r/cserma/pmys-main)
 
 ## Kurulum
 
 Linux/amd64 sunucuda Docker Engine, Docker Compose v2, Git ve Python 3 gerekir. Panel, modülleri aynı sunucuda kurmak için Docker soketini kullanır. Kurulumu Docker erişimi olan bir hesapla çalıştırın.
 
 ```sh
-git clone --branch v0.1.7 https://github.com/ozgurentegrasyon-pmys/pmys.git
+git clone --branch v0.1.7-1 https://github.com/ozgurentegrasyon-pmys/pmys.git
 cd pmys
 ./kur.sh http://localhost:8080
 ```
