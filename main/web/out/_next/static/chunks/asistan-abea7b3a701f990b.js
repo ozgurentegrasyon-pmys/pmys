@@ -79,11 +79,11 @@
       return label ? h("p", {className:"text-xs text-default-500 px-3 py-1", role:"status"}, label) : null;
     }
 
-    async function chat(message, signal, onText) {
+    async function chat(message, clientUuid, signal, onText) {
       const response = await fetch(base + "chat/", {
         method: "POST", credentials: "same-origin", signal,
         headers: {"Content-Type": "application/json", Accept: "application/x-ndjson"},
-        body: JSON.stringify({message, system_stats: {}}),
+        body: JSON.stringify({message, client_uuid: clientUuid || undefined}),
       });
       if (!response.ok) {
         const body = await response.json().catch(() => ({}));
@@ -132,7 +132,7 @@
       }
     }
 
-    function Assistant() {
+    function Assistant({clientUuid}) {
       const [opened, open] = React.useState(false);
       const [messages, setMessages] = React.useState([{role:"bot", text:"Sistem durumu ve kayıtlar hakkında ne öğrenmek istiyorsunuz?"}]);
       const [draft, setDraft] = React.useState("");
@@ -170,7 +170,7 @@
         }
         const timeout = setTimeout(() => active.abort(), 430000);
         try {
-          const note = await chat(message, active.signal, text => update(last => ({text:last.text + text})));
+          const note = await chat(message, clientUuid, active.signal, text => update(last => ({text:last.text + text})));
           if (note) update(() => ({note}));
         } catch (error) {
           const note = active.signal.aborted ? "Asistan isteği zaman aşımına uğradı." :
@@ -207,8 +207,8 @@
                 h(Button, {type:"submit",className:"pm-button pm-button-icon","data-tone":"primary",isIconOnly:true,"aria-label":"Mesajı gönder",color:"primary",size:"sm",isDisabled:busy || !draft.trim()},h(Icon,{name:"send",size:16})))))
         : h(Button,{ref:opener,"data-tone":"primary","aria-label":"PMYS asistanını aç",className:"pm-button pm-button-icon rounded-full shadow-lg h-14 w-14 min-w-0 p-0 flex items-center justify-center text-2xl",color:"primary",size:"lg",onPress:()=>open(true)},h(Icon,{name:"message-square",size:24})));
     }
-    function Layout({children}) {
-      return h(React.Fragment,null,children,h(Assistant));
+    function Layout({children, clientUuid}) {
+      return h(React.Fragment,null,children,h(Assistant,{clientUuid,key:clientUuid || "general"}));
     }
     require.d(exports, {A:() => Layout, ModelStatus:() => Status});
   },

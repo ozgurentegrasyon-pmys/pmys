@@ -115,7 +115,7 @@
           async function refresh() {
             const [directory, inventory, alerts] = await Promise.allSettled([
               records.userTotals(signal), records.read("/api/devices", signal),
-              records.read("/api/modules/ai/client/client_logs/?action=SECURITY_ALERT", signal)
+              records.read("/api/modules/ai/client/client_logs/?action=SECURITY_ALERT&alert_type=disk_failure", signal)
             ]);
             if (signal.aborted) return;
             const missing = [];
@@ -124,9 +124,11 @@
             const rows = inventory.status === "fulfilled" && Array.isArray(inventory.value) ? inventory.value : null;
             setDevices(rows);
             if (!rows) missing.push("İstemci envanteri");
-            const events = alerts.status === "fulfilled" ? (Array.isArray(alerts.value) ? alerts.value : alerts.value.results) : null;
-            setWarnings(Array.isArray(events) ? events.filter(row => row.details?.alert_type === "disk_failure").length : null);
-            if (!Array.isArray(events)) missing.push("Disk uyarıları");
+            const data = alerts.status === "fulfilled" ? alerts.value : null;
+            const count = Array.isArray(data) ? data.length : data?.count;
+            const valid = Number.isInteger(count) && count >= 0;
+            setWarnings(valid ? count : null);
+            if (!valid) missing.push("Disk uyarıları");
             setProblem(missing.length ? missing.join(", ") + " alınamadı." : "");
             setBusy(false);
             timer = setTimeout(refresh, 30000);
@@ -198,7 +200,7 @@
                 (0, t.jsxs)(r(), {
                   "data-tone": "success",
                   className: "pm-metric stat-card",
-                  href: "/modules/ai/clients/",
+                  href: "/modules/ai/clients/?durum=cevrimici",
                   children: [
                     (0, t.jsx)("span", { children: "\xc7evrimi\xe7i istemci" }),
                     (0, t.jsx)("strong", { children: online ?? "—" }),
@@ -215,7 +217,7 @@
                 (0, t.jsxs)(r(), {
                   "data-tone": "secondary",
                   className: "pm-metric stat-card",
-                  href: "/modules/ai/users/",
+                  href: "/modules/ai/users/?durum=etkin",
                   children: [
                     (0, t.jsx)("span", { children: "Etkin kullanıcı" }),
                     (0, t.jsx)("strong", {
@@ -234,13 +236,13 @@
                 (0, t.jsxs)(r(), {
                   "data-tone": "warning",
                   className: "pm-metric stat-card",
-                  href: "/modules/ai/logs/?tab=client_audit_logs",
+                  href: "/modules/ai/logs/?tab=client_audit_logs&alert_type=disk_failure",
                   children: [
                     (0, t.jsx)("span", { children: "Disk uyarısı" }),
                     (0, t.jsx)("strong", { children: warnings ?? "—" }),
                     (0, t.jsx)("small", {
                       children:
-                        "Son güvenlik kayıtlarındaki disk arızası uyarıları",
+                        "Kayıtlı disk arızası uyarıları",
                     }),
                     (0, t.jsx)(moduleUi.Icon, {
                       className: "pm-metric-icon",

@@ -11,7 +11,7 @@
     },
     937: (e, s, a) => {
       "use strict";
-      const { ControlHeading, useHistoryPage, HistoryPager } = a(81011);
+      const { ControlHeading, useHistoryPage, HistoryPager, RecordFilters } = a(81011);
       (a.r(s), a.d(s, { default: () => n }));
       var t = a(7876),
         l = a(4232),
@@ -31,12 +31,13 @@
       };
       function auditLabel(action) {
         if (action?.startsWith("task:")) {
-          const [, module, task] = action.split(":");
+          const [, module, ...parts] = action.split(":");
+          const task = parts.join(":");
           return [c.hT[module] || module, c.p5(task)]
             .filter(Boolean)
             .join(" · ");
         }
-        return auditActions[action] || action;
+        return Object.prototype.hasOwnProperty.call(auditActions, action) ? auditActions[action] : action;
       }
       function n() {
         const history = useHistoryPage("/api/audit");
@@ -57,7 +58,14 @@
                   ],
                 }),
               }),
-              a && (0, t.jsx)("div", { className: "error-box", children: a }),
+              a && t.jsxs("div", {
+                className: "error-box",
+                role: "alert",
+                children: [a, " ", t.jsx("button", {
+                  type: "button", className: "text-button", onClick: history.load, children: "Yeniden dene",
+                })],
+              }),
+              t.jsx(RecordFilters, { history, tasks: false }),
               (0, t.jsxs)("section", {
                 className: "panel table-panel",
                 children: [
@@ -100,7 +108,7 @@
                                 (0, t.jsx)("td", {
                                   role: "cell",
                                   "data-label": "İşlem",
-                                  children: auditLabel(e.action),
+                                  children: t.jsx("strong", { children: auditLabel(e.action) }),
                                 }),
                                 (0, t.jsx)("td", {
                                   role: "cell",
@@ -130,7 +138,7 @@
                     (0, t.jsx)("div", {
                       className: "empty-state compact",
                       role: "status",
-                      children: e ? "Henüz kayıt yok." : "Kayıtlar yükleniyor…",
+                      children: e ? history.filtered ? "Eşleşen kayıt bulunamadı." : "Henüz kayıt yok." : "Kayıtlar yükleniyor…",
                     }),
                 ],
               }),

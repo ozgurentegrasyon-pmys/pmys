@@ -301,7 +301,12 @@
           );
         return parsed;
       }
-      function ParameterField({ name, kind, value, changed, onChange }) {
+      const sensitive = key => /^(password|password_hash|secret|token)$/i.test(key);
+      function initialValues(type) {
+        return Object.fromEntries(Object.entries(type?.parameters || {}).filter(([name, value]) =>
+          !sensitive(name) && value !== "" && (!Array.isArray(value) || value.some(Boolean))));
+      }
+      function ParameterField({ name, kind, value, changed, configured, onChange }) {
         const props = {
           name: "param-" + name,
           id: "pr-param-" + name,
@@ -315,6 +320,10 @@
               : typeof value === "string"
                 ? value
                 : JSON.stringify(value, null, 2);
+        if (sensitive(name))
+          return h("label", null, name,
+            h("input", { ...props, type: "password", autoComplete: "new-password", value: changed ?? "",
+              placeholder: configured ? "Değiştirmek için yeni değer girin" : "" }));
         if (kind === "boolean")
           return h(
             "label",
@@ -396,9 +405,10 @@
         }
         function submit(e) {
           e.preventDefault();
-          if (!type || !form.name.trim()) return;
+          if (!type) return;
           run(async () => {
-            const parameters = { ...form.parameters };
+            if (!form.name.trim()) throw Error("Politika adını girin.");
+            const parameters = Object.fromEntries(Object.entries(form.parameters).filter(([k]) => !sensitive(k)));
             for (const [key, input] of Object.entries(raw)) {
               try {
                 parameters[key] = parseParameter(kindFor(key), input);
@@ -407,6 +417,11 @@
                 throw Error(key + " alanı: " + e.message);
               }
             }
+            if (["apply_auto_lock_screen", "apply_screensaver_timeout"].includes(type.name)
+                && !/^\d+$/.test(String(parameters.minute ?? ""))) {
+              document.getElementById("pr-param-minute")?.focus();
+              throw Error("Süreyi dakika cinsinden tam sayı olarak girin.");
+            }
             const data = await send(
               root + (model ? model.id + "/" : ""),
               model ? "PUT" : "POST",
@@ -414,6 +429,7 @@
                 name: form.name.trim(),
                 description: form.description,
                 policy_type: type.id,
+                ...(model?.revision ? {expected_revision: model.revision} : {}),
                 parameters,
               },
             );
@@ -433,6 +449,7 @@
             h(
               "div",
               { className: "pr-scroll pr-fields" },
+              model?.assignment_warning && type?.id === model.policy_type && h("p", { role: "status" }, model.assignment_warning),
               h(
                 "label",
                 null,
@@ -467,11 +484,13 @@
                     required: true,
                     value: form.policy_type,
                     onChange: (e) => {
+                      const id = e.target.value;
+                      const next = types.find(item => String(item.id) === id);
                       editRaw({});
-                      F((old) => ({
+                      F(old => ({
                         ...old,
-                        policy_type: e.target.value,
-                        parameters: {},
+                        policy_type: id,
+                        parameters: String(model?.policy_type) === id ? {...model.parameters} : initialValues(next),
                       }));
                     },
                   },
@@ -495,6 +514,7 @@
                       kind: kindFor(k),
                       value: form.parameters[k],
                       changed: raw[k],
+                      configured: model?.policy_type === type.id && model?.configured_parameters?.includes(k),
                       onChange: (v) => editRaw((old) => ({ ...old, [k]: v })),
                     }),
                   ),
@@ -550,8 +570,8 @@
           for (const id of row.effective_policies || []) if (!direct.has(id)) inherited.add(id);
         }
         const existingCount = id => counts.get(id) || 0;
-        const editable = policy => policy.agent_supported !== false || existingCount(policy.id) > 0;
-        const canAdd = policy => policy.agent_supported !== false;
+        const canAdd = policy => policy.agent_supported !== false && !policy.assignment_warning;
+        const editable = policy => canAdd(policy) || existingCount(policy.id) > 0;
         const checked = id => overrides[id] ?? (chosen.length > 0 && existingCount(id) === chosen.length);
         const mixed = id => overrides[id] == null && existingCount(id) > 0 && existingCount(id) < chosen.length;
         const added = policies.filter(p => overrides[p.id] === true && existingCount(p.id) < chosen.length && canAdd(p));
@@ -559,9 +579,11 @@
         const changed = added.length + removed.length;
         const cis = policies.filter(p => p.is_cis && editable(p));
         const rows = (directory?.[scope] || []).filter(row =>
-          norm(titleOf(row) + " " + hintOf(scope, row)).includes(norm(targetSearch)));
-        const visible = policies.filter(p => norm(p.name).includes(norm(policySearch)));
+          norm(titleOf(row) + " " + hintOf(scope, row)).includes(norm(targetSearch.trim())));
+        const visible = policies.filter(p =>
+          norm([p.name, p.description, p.policy_type_name].join(" ")).includes(norm(policySearch.trim())));
         function changeTarget(id, on) {
+          if (!on && chosen.length === 1) setOverrides({});
           setTargets(old => ({ ...old, [scope]: on ? [...old[scope], id] : old[scope].filter(value => value !== id) }));
         }
         function changePolicies(items, on) {
@@ -617,7 +639,7 @@
                 }),
                 h("div", { className: "pr-picks" }, visible.map(p => h(Check, {
                   key: p.id, label: p.name,
-                  secondary: [!canAdd(p) ? "Bu ajan sürümü desteklemiyor." : p.is_cis ? "CIS" : "Diğer",
+                  secondary: [p.assignment_warning || (!canAdd(p) ? "Bu ajan sürümü desteklemiyor." : p.is_cis ? "CIS" : "Diğer"),
                     inherited.has(p.id) && "Grup veya kuruluş üzerinden geçerli"].filter(Boolean).join(" · "),
                   disabled: !chosen.length || !editable(p), selected: checked(p.id), mixed: mixed(p.id),
                   onChange: on => changePolicies([p], !canAdd(p) && mixed(p.id) ? false : on),
@@ -661,6 +683,7 @@
         useEffect(() => {
           if (router.isReady) {
             Q(typeof router.query.q === "string" ? router.query.q : "");
+            C("all");
             S(1);
           }
         }, [router.isReady, router.query.q]);
@@ -690,7 +713,7 @@
               cat(p, category) &&
               norm(
                 [p.name, p.description, p.policy_type_name].join(" "),
-              ).includes(norm(query)),
+              ).includes(norm(query.trim())),
           ),
           pages = Math.max(1, Math.ceil(match.length / 10)),
           current = Math.min(page, pages);
@@ -708,6 +731,17 @@
             ...d,
             rules: sorted([...d.rules.filter((p) => p.id !== v.id), v]),
           }));
+          const next = sorted([...rules.filter(item => item.id !== v.id), v]);
+          const filtered = next.filter(item => cat(item, category) &&
+            norm([item.name, item.description, item.policy_type_name].join(" ")).includes(norm(query.trim())));
+          const index = filtered.findIndex(item => item.id === v.id);
+          if (index < 0) {
+            C("all");
+            Q("");
+            S(1 + Math.floor(next.findIndex(item => item.id === v.id) / 10));
+          } else {
+            S(1 + Math.floor(index / 10));
+          }
           A(null);
           M(edit ? "Politika güncellendi." : "Politika oluşturuldu.");
         };
@@ -920,9 +954,11 @@
                     ["Oluşturulma", date(p.created_at)],
                   ],
                 }),
+                p.assignment_warning && h("p", { role: "status" }, p.assignment_warning),
                 h("h3", null, "Parametreler"),
                 Object.keys(p.parameters || {}).length
-                  ? h(Values, { rows: Object.entries(p.parameters) })
+                  ? h(Values, { rows: Object.entries(p.parameters).map(([key, value]) =>
+                      [key, sensitive(key) ? (p.configured_parameters?.includes(key) ? "Kayıtlı" : "—") : value]) })
                   : h(
                       "p",
                       { className: "pr-muted" },

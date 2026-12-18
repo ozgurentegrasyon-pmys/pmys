@@ -9,7 +9,7 @@
     },
     71089: (module, exports, require) => {
       "use strict";
-      const { ControlHeading } = require(81011);
+      const { ControlHeading, Icon, protectHistory } = require(81011);
       require.r(exports);
       require.d(exports, { default: () => Settings });
       const React = require(4232);
@@ -40,6 +40,42 @@
         } catch {
           return false;
         }
+      }
+
+      function checkDocument(data) {
+        if (
+          !Number.isSafeInteger(data?.revision) ||
+          !Array.isArray(data.groups) ||
+          !data.groups.length ||
+          !data.groups.every(
+            (group) =>
+              typeof group?.key === "string" &&
+              typeof group.label === "string" &&
+              (group.description == null || typeof group.description === "string") &&
+              Array.isArray(group.fields) &&
+              group.fields.every(
+                (field) =>
+                  typeof field?.key === "string" &&
+                  typeof field.label === "string" &&
+                  typeof field.type === "string" &&
+                  (field.value == null || ["string", "number", "boolean"].includes(typeof field.value)) &&
+                  (field.help == null || typeof field.help === "string") &&
+                  (field.type !== "select" || (Array.isArray(field.options) &&
+                    field.options.every((item) => typeof item?.label === "string" &&
+                      ["string", "number", "boolean"].includes(typeof item.value)))),
+              ),
+          ) ||
+          (data.links != null && (!Array.isArray(data.links) ||
+            !data.links.every((entry) => typeof entry?.href === "string" && typeof entry.label === "string"))) ||
+          (data.extensions != null &&
+            (!Array.isArray(data.extensions) ||
+              !data.extensions.every(
+                (entry) =>
+                  typeof entry?.key === "string" &&
+                  typeof entry.label === "string",
+              )))
+        )
+          throw new Error("Ayarlar okunamadı. Yeniden deneyin.");
       }
 
       function initialValue(field) {
@@ -127,7 +163,27 @@
         }
         if (field.type === "url" && value) {
           try {
-            new URL(value);
+            const target = new URL(value);
+            const address = value.trim();
+            const allowed =
+              field.key === "LDAP_SERVER"
+                ? ["ldap:", "ldaps:"]
+                : field.key === "PMYS_VNC_GATEWAY_URL"
+                  ? ["https:"]
+                  : ["http:", "https:"];
+            if (
+              !allowed.includes(target.protocol) ||
+              !target.hostname ||
+              !/^[a-z]+:\/\//i.test(address) ||
+              target.username ||
+              target.password ||
+              target.port === "0" ||
+              /[?#\s\\]/.test(address) ||
+              /^[a-z]+:\/\/[^/]*:(?:\/|$)/i.test(address) ||
+              (field.key !== "PMYS_VNC_GATEWAY_URL" &&
+                !["", "/"].includes(target.pathname))
+            )
+              return "Protokolüyle birlikte geçerli bir sunucu adresi girin.";
           } catch {
             return "Protokolüyle birlikte geçerli bir adres girin.";
           }
@@ -137,7 +193,107 @@
         return "";
       }
 
-      function Field({ field, value, onChange, invalid, scope }) {
+      function normalizeQuery(text) {
+        return String(text ?? "").toLocaleLowerCase("tr-TR")
+          .normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ı/g, "i")
+          .replace(/[_-]/g, " ").replace(/\s+/g, " ").trim();
+      }
+
+      const sectionIcons = {
+        application: "panels-top-left",
+        network: "network",
+        access: "key-round",
+        sqlite: "hard-drive",
+        installation: "download",
+        modules: "boxes",
+        postgres: "database",
+        redis: "layers",
+        rabbitmq: "send",
+        directory: "folder-tree",
+        ai: "activity",
+        ollama: "cpu",
+        radius: "shield-check",
+      };
+
+      function Search({ tabs, documents, onSearch, onSelect, loading }) {
+        const [query, setQuery] = useState("");
+        const [active, setActive] = useState(0);
+        const [focused, setFocused] = useState(false);
+        const input = useRef(null);
+        const list = useRef(null);
+        const phrase = normalizeQuery(query);
+        const open = focused && !!phrase;
+        const words = phrase.split(" ");
+        const results = open ? tabs.flatMap((tab) => {
+          const groups = documents[tab.scope]?.groups || [];
+          const fields = groups.filter((group) => !tab.group || group.key === tab.group)
+            .flatMap((group) => group.fields);
+          const matches = fields.filter((field) => {
+            const tokens = normalizeQuery([tab.label, field.label, field.key, field.help].join(" "));
+            return words.every((word) => tokens.includes(word));
+          });
+          if (!matches.length && normalizeQuery(tab.label).includes(phrase)) return [{ tab }];
+          return matches.map((field) => ({ tab, field }));
+        }) : [];
+        const index = active < results.length ? active : 0;
+        useEffect(() => {
+          if (open) list.current?.children[index]?.scrollIntoView({ block: "nearest" });
+        }, [index, open]);
+        function select(item) {
+          setQuery("");
+          setFocused(false);
+          setActive(0);
+          onSelect(item.tab, item.field);
+        }
+        function keys(event) {
+          if (event.key === "Escape" && query) {
+            event.preventDefault();
+            setQuery("");
+            return;
+          }
+          if (!results.length) return;
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            setActive((index + (event.key === "ArrowDown" ? 1 : -1) + results.length) % results.length);
+          } else if (event.key === "Enter") {
+            event.preventDefault();
+            select(results[index]);
+          }
+        }
+        return h("div", { className: "sys-search", onBlur: (event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
+        }},
+          h(Icon, {name: "search", size: 17}),
+          h("input", {
+            role: "combobox", autoComplete: "off", ref: input, value: query, placeholder: "Ayar ara",
+            "aria-label": "Ayar ara", "aria-expanded": open, "aria-controls": "sys-search-results",
+            "aria-autocomplete": "list", "aria-activedescendant": results.length ? "sys-match-" + index : undefined,
+            onKeyDown: keys,
+            onChange: (event) => {
+              setQuery(event.target.value);
+              setFocused(true);
+              setActive(0);
+              if (event.target.value.trim()) onSearch();
+            },
+            onFocus: () => setFocused(true),
+          }),
+          query && h("button", {
+            className: "sys-search-clear", type: "button", "aria-label": "Aramayı temizle",
+            onClick: () => {setQuery(""); input.current?.focus();},
+          }, h(Icon, { name: "x", size: 16 })),
+          open && h("div", {className: "sys-matches"},
+            h("div", { id: "sys-search-results", role: "listbox", "aria-label": "Ayarlar", ref: list },
+              results.map((row, i) => h("div", {
+                key: row.tab.key + "-" + (row.field?.key || "group"), role: "option",
+                id: "sys-match-" + i, "aria-selected": index === i,
+                onMouseDown: (event) => event.preventDefault(), onClick: () => select(row),
+              }, h("strong", null, row.field?.label || row.tab.label),
+              row.field && h("small", null, row.tab.label)))),
+            !results.length && h("p", {role: "status"}, loading ? "Ayarlar aranıyor…" : "Eşleşen ayar yok.")),
+        );
+      }
+
+      function Field({ field, value, onChange, invalid, scope, changed }) {
         const id = "setting-" + scope + "-" + field.key;
         const readonly = !editable.has(field.type);
         const helpId = id + "-help";
@@ -163,7 +319,7 @@
         if (readonly) {
           control = h(
             "output",
-            { id, className: "sys-readonly" },
+            { id, className: "sys-readonly", tabIndex: -1 },
             display(field, value),
           );
         } else if (field.type === "boolean") {
@@ -216,8 +372,17 @@
         }
         return h(
           "div",
-          { className: "sys-field" },
-          h("label", { id: id + "-label", htmlFor: id }, field.label),
+          { className: "sys-field", "data-changed": changed || undefined },
+          h("div", {className: "sys-field-head"},
+            h("label", { id: id + "-label", htmlFor: id }, field.label),
+            changed && h("button", {
+              type: "button", className: "sys-revert",
+              "aria-label": field.label + " değişikliğini geri al",
+              onClick: () => {
+                onChange(initialValue(field));
+                document.getElementById(id)?.focus();
+              },
+            }, "Geri al")),
           control,
           help && h("p", { id: helpId }, help),
           field.type === "password" &&
@@ -376,9 +541,14 @@
         ];
         const activeTab =
           scope === mainScope ? "main-" + selectedGroup?.key : "extra-" + scope;
-        const hasDraft = Object.entries(documents).some(
-          ([key, doc]) => changesFor(doc, drafts[key] || {}).length,
-        );
+        const pendingByTab = new Map();
+        for (const [key, doc] of Object.entries(documents)) {
+          for (const {group} of changesFor(doc, drafts[key] || {})) {
+            const id = key === mainScope ? "main-" + group.key : "extra-" + key;
+            pendingByTab.set(id, (pendingByTab.get(id) || 0) + 1);
+          }
+        }
+        const hasDraft = pendingByTab.size > 0;
 
         function message(key, notice) {
           setNotices((old) => ({ ...old, [key]: notice }));
@@ -395,6 +565,7 @@
               cache: "no-store",
             });
             if (controller.signal.aborted) return;
+            checkDocument(result);
             setDocuments((old) => ({ ...old, [key]: result }));
             if (compare)
               message(key, {
@@ -425,12 +596,9 @@
         }, []);
         useEffect(() => {
           if (!hasDraft && !saving) return;
-          const guard = (e) => {
-            e.preventDefault();
-            e.returnValue = "";
-          };
-          window.addEventListener("beforeunload", guard);
-          return () => window.removeEventListener("beforeunload", guard);
+          return protectHistory(saving
+            ? "Ayarlar kaydediliyor. Sayfadan ayrılmak istiyor musunuz?"
+            : "Kaydedilmemiş ayarlar var. Değişikliklerden vazgeçip sayfadan ayrılmak istiyor musunuz?");
         }, [hasDraft, saving]);
         useEffect(() => {
           if (firstInvalid.current) {
@@ -460,10 +628,12 @@
           document.getElementById("sys-tab-" + tabs[next].key)?.focus();
         }
         function edit(field, value) {
-          setDrafts((old) => ({
-            ...old,
-            [scope]: { ...old[scope], [field.key]: value },
-          }));
+          setDrafts((old) => {
+            const next = { ...old[scope], [field.key]: value };
+            if (!changesFor(schema, { [field.key]: value }).length)
+              delete next[field.key];
+            return { ...old, [scope]: next };
+          });
           setInvalid((old) => ({
             ...old,
             [scope]: { ...old[scope], [field.key]: undefined },
@@ -513,6 +683,7 @@
               method: "PATCH",
               body: JSON.stringify({ revision, changes }),
             });
+            checkDocument(result);
             setDocuments((old) => ({ ...old, [key]: result }));
             if (key === mainScope) {
               const title = result.groups
@@ -594,6 +765,23 @@
                 h(
                   "nav",
                   { className: "sys-nav", "aria-label": "Ayar bölümleri" },
+                  h(Search, {
+                    tabs, documents, loading: Object.values(loading).some(Boolean),
+                    onSearch: () => {
+                      for (const tab of tabs)
+                        if (tab.url && !documents[tab.scope] && !loading[tab.scope] && !notices[tab.scope])
+                          load(tab.scope, tab.url);
+                    },
+                    onSelect: (tab, field) => {
+                      choose(tab);
+                      requestAnimationFrame(() => {
+                        const id = field ? "setting-" + tab.scope + "-" + field.key : "sys-active-panel";
+                        const control = document.getElementById(id);
+                        control?.scrollIntoView({block: "nearest"});
+                        control?.focus({preventScroll: true});
+                      });
+                    },
+                  }),
                   h(
                     "label",
                     { className: "sys-mobile-nav" },
@@ -609,7 +797,7 @@
                         h(
                           "option",
                           { key: tab.key, value: tab.key },
-                          tab.label,
+                          tab.label + (pendingByTab.has(tab.key) ? " (" + pendingByTab.get(tab.key) + ")" : ""),
                         ),
                       ),
                     ),
@@ -635,7 +823,12 @@
                           onKeyDown: (e) => tabKey(e, index),
                           onClick: () => choose(tab),
                         },
-                        tab.label,
+                        h(Icon, { name: sectionIcons[tab.group || tab.scope] || "settings-2", size: 17 }),
+                        h("span", null, tab.label),
+                        pendingByTab.has(tab.key) && h("small", {
+                          className: "sys-count",
+                          "aria-label": pendingByTab.get(tab.key) + " değişiklik",
+                        }, pendingByTab.get(tab.key)),
                       ),
                     ),
                   ),
@@ -646,6 +839,7 @@
                     id: "sys-active-panel",
                     className: "sys-pane",
                     role: "tabpanel",
+                    tabIndex: -1,
                     "aria-labelledby": "sys-tab-" + activeTab,
                   },
                   noticesFor(scope, source),
@@ -688,6 +882,7 @@
                                     value: Object.hasOwn(draft, field.key)
                                       ? draft[field.key]
                                       : initialValue(field),
+                                    changed: changes.some((entry) => entry.field.key === field.key),
                                     invalid: invalid[scope]?.[field.key],
                                     onChange: (value) => edit(field, value),
                                   }),

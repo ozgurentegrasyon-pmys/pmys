@@ -9,7 +9,7 @@
     },
     7101: (module, exports, require) => {
       "use strict";
-      const { ControlHeading } = require(81011);
+      const { ControlHeading, protectHistory } = require(81011);
       require.r(exports);
       require.d(exports, { default: () => ModelLibrary });
       const React = require(4232),
@@ -170,7 +170,9 @@
         const source = remoteLink(value.url);
         if (
           source?.protocol !== "https:" ||
-          source.hash ||
+          value.url.includes("#") ||
+          !/^https:\/\//i.test(value.url) ||
+          /^https:\/\/[^/?#]*:(?:[/?#]|$)/i.test(value.url) ||
           source.port === "0" ||
           value.url.length > 4096 ||
           /[\s\\]/.test(value.url)
@@ -180,11 +182,10 @@
           errors.sha256 = "64 onaltılık karakter içeren SHA-256 özetini girin.";
         if (
           !Number.isSafeInteger(value.size) ||
-          value.size <= 0 ||
+          value.size <= 4 ||
           value.size > 512 * 1024 ** 3
         )
-          errors.size =
-            "Dosya boyutunu bayt cinsinden, en fazla 512 GiB olacak şekilde girin.";
+          errors.size = "Dosya boyutu 5 bayt ile 512 GiB arasında olmalı.";
         if (value.module === "ai") {
           value.ollama_name = draft.ollama_name.trim();
           if (
@@ -203,7 +204,9 @@
               errors["param-" + field.key] = "Bir değer girin.";
             else if (
               field.key === "keep_alive" &&
-              !/^(?:-1|0|[1-9][0-9]{0,5}[smh])$/.test(value.parameters[field.key])
+              !/^(?:-1|0|[1-9][0-9]{0,5}[smh])$/.test(
+                value.parameters[field.key],
+              )
             )
               errors["param-" + field.key] =
                 "-1, 0 veya 2m gibi bir süre girin.";
@@ -242,6 +245,7 @@
         const lock = useRef(false);
         const original = useRef(action.revision);
         const kind = draft.module;
+        const environments = useRef(new Map());
         const assigned = model
           ? purposes.filter((role) => doc.assignments[role.key] === model.id)
           : [];
@@ -265,29 +269,45 @@
             );
           if (action.type !== "edit") return true;
           if (!model) return false;
-          const a = modelPayload(
+          const changed = modelPayload(
             draft,
             doc.parameter_schema,
             doc.models,
             false,
-          ).value;
+          );
+          if (Object.keys(changed.errors).length) return true;
           const b = modelPayload(
             createDraft(doc, model),
             doc.parameter_schema,
             doc.models,
             false,
           ).value;
-          return JSON.stringify(a) !== JSON.stringify(b);
+          return JSON.stringify(changed.value) !== JSON.stringify(b);
         };
+        const unsaved = action.type === "add"
+          ? JSON.stringify(draft) !== JSON.stringify(createDraft(doc))
+          : action.type !== "remove" && hasChanges();
+        useEffect(() => {
+          if (!unsaved && !busy) return;
+          return protectHistory(busy
+            ? "İşlem sürüyor. Sayfadan ayrılmak istiyor musunuz?"
+            : "Kaydedilmemiş model değişikliklerinden vazgeçmek istiyor musunuz?");
+        }, [unsaved, busy]);
         function patchField(key, value) {
-          setErrors((old) => ({ ...old, [key]: null }));
+          if (key === "module") {
+            environments.current.set(kind, draft.parameters);
+            setErrors((old) => Object.fromEntries(Object.entries(old)
+              .filter(([name]) => name !== "ollama_name" && !name.startsWith("param-"))));
+          } else {
+            setErrors((old) => ({ ...old, [key]: null }));
+          }
           if (problem?.status !== 409) setProblem(null);
           setDraft((old) => {
             if (key === "module") {
               return {
                 ...old,
                 module: value,
-                parameters: defaultParams(doc, value),
+                parameters: environments.current.get(value) ?? defaultParams(doc, value),
                 ollama_name: old.ollama_name || old.id,
               };
             }
@@ -300,7 +320,11 @@
           });
         }
         function params(key, value) {
-          setErrors((old) => ({ ...old, ["param-" + key]: null }));
+          setErrors((old) => ({
+            ...old,
+            ["param-" + key]: null,
+            ...(key === "num_ctx" ? { "param-num_predict": null } : {}),
+          }));
           if (problem?.status !== 409) setProblem(null);
           setDraft((old) => ({
             ...old,
@@ -463,7 +487,7 @@
                       field("filename", "Dosya adı", { spellCheck: false }),
                       field("size", "Dosya boyutu (bayt)", {
                         type: "number",
-                        min: 1,
+                        min: 5,
                         step: 1,
                       }),
                       field("sha256", "SHA-256 özeti", {
@@ -619,11 +643,11 @@
           : "";
         return h(
           "article",
-          { className: "catalog-card", "data-model": model.id },
+          { className: "catalog-card", "data-model": model.id, "data-pm-module": model.module },
           h(
             "div",
             { className: "model-intro" },
-            h(Icon, { name: "box", size: 24 }),
+            h(Icon, { name: model.module === "ai" ? "server" : "monitor", size: 24 }),
             h(
               "div",
               null,
@@ -637,9 +661,9 @@
             { className: "model-where" },
             fileSize(model.size),
             " · ",
-            model.module === "ai" ? "Sunucuda çalışır" : "İstemcide çalışır",
+            model.module === "ai" ? "Sunucu" : "İstemci",
           ),
-          where && h("p", { className: "model-where" }, where),
+          h("p", { className: "model-usage-label" }, where || "Atanmamış"),
           h(
             "details",
             { className: "model-details" },
@@ -698,6 +722,7 @@
                   disabled: locked,
                   "aria-label": (model.title || model.id) + " modelini düzenle",
                 },
+                h(Icon, { name: "pencil", size: 15 }),
                 "Düzenle",
               ),
               h(
@@ -712,12 +737,21 @@
                     : undefined,
                   "aria-label": (model.title || model.id) + " modelini sil",
                 },
+                h(Icon, { name: "trash-2", size: 15 }),
                 "Sil",
               ),
             ),
         );
       }
+      function normalizeQuery(text) {
+        return String(text ?? "").toLocaleLowerCase("tr-TR")
+          .normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ı/g, "i")
+          .replace(/[_-]/g, " ").replace(/\s+/g, " ").trim();
+      }
+
       function ModelLibrary({ canManageModels = false }) {
+        const [query, setQuery] = useState("");
+        const [location, setLocation] = useState("all");
         const [doc, setDoc] = useState(null),
           [error, setError] = useState(""),
           [notice, setNotice] = useState(""),
@@ -725,6 +759,38 @@
         const running = doc?.operation?.status === "running";
         const canEdit = canManageModels && doc?.can_manage === true;
         function update(result) {
+          if (
+            !Number.isSafeInteger(result?.revision) ||
+            !Array.isArray(result.models) ||
+            !result.models.every(
+              (model) =>
+                typeof model?.id === "string" &&
+                typeof model.title === "string" &&
+                typeof model.url === "string" &&
+                Number.isSafeInteger(model.size) &&
+                typeof model.filename === "string" &&
+                typeof model.sha256 === "string" &&
+                (model.module !== "ai" || typeof model.ollama_name === "string") &&
+                model.parameters && typeof model.parameters === "object" &&
+                !Array.isArray(model.parameters) &&
+                Object.values(model.parameters).every((value) => ["string", "number"].includes(typeof value)) &&
+                ["ai", "compliance"].includes(model.module),
+            ) ||
+            !purposes.every((role) => result.models.some((model) =>
+              model.id === result.assignments?.[role.key] && model.module === role.module)) ||
+            (result.operation != null && (
+              !["running", "succeeded", "failed", "interrupted"].includes(result.operation.status) ||
+              (result.operation.message != null && typeof result.operation.message !== "string")
+            )) ||
+            !modelKinds.every(([key]) =>
+              Array.isArray(result.parameter_schema?.[key]) &&
+              result.parameter_schema[key].every((field) =>
+                typeof field?.key === "string" && typeof field.label === "string" &&
+                (field.help == null || typeof field.help === "string") &&
+                ["text", "integer", "number"].includes(field.type)),
+            )
+          )
+            throw new Error("Model deposu okunamadı. Yeniden deneyin.");
           setError("");
           setDoc(result);
         }
@@ -756,6 +822,8 @@
               });
               if (controller.signal.aborted) return;
               update(result);
+              if (result.operation?.status === "succeeded")
+                setNotice("Sunucu modeli kullanıma hazır.");
               if (result.operation?.status !== "running") return;
             } catch (e) {
               if (controller.signal.aborted) return;
@@ -783,12 +851,24 @@
             remove: "Model katalogdan silindi.",
             assign: "Kullanım atamaları kaydedildi.",
           };
+          if (type === "add" || type === "edit") {
+            setQuery("");
+            setLocation("all");
+          }
           setNotice(next.operation?.status === "running" ? "" : messages[type]);
         }
         const assigned = purposes.map((role) => ({
           ...role,
           model_id: doc?.assignments?.[role.key],
         }));
+        const words = normalizeQuery(query).split(" ");
+        const visible = (doc?.models || []).filter((model) => {
+          if (location !== "all" && model.module !== location) return false;
+          const labels = assigned.filter((entry) => entry.model_id === model.id).map((entry) => entry.label);
+          const terms = normalizeQuery([model.title, model.id, model.filename, model.ollama_name,
+            remoteLink(model.url)?.hostname, ...labels].join(" "));
+          return words.every((word) => terms.includes(word));
+        });
         const operation = doc?.operation;
         const statusText = {
           running: "Sunucu modeli hazırlanıyor.",
@@ -816,6 +896,7 @@
                     disabled: running,
                     onClick: () => open("add"),
                   },
+                  h(Icon, {name:"plus", size:17}),
                   "Model ekle",
                 ),
               ),
@@ -830,7 +911,7 @@
               error,
             ),
           notice && h(Notice, null, notice),
-          operation &&
+          operation && operation.status !== "succeeded" &&
             statusText[operation.status] &&
             h(
               "div",
@@ -891,8 +972,10 @@
                     assigned.map((role) =>
                       h(
                         "div",
-                        { key: role.key },
-                        h("dt", null, role.label),
+                        { key: role.key, "data-pm-module": role.key === "ai" ? "ai" : "compliance" },
+                        h("dt", null,
+                          h(Icon, {name: role.key === "ai" ? "activity" : role.key === "kvkk" ? "file-lock" : "shield-check", size: 17}),
+                          role.label),
                         h(
                           "dd",
                           null,
@@ -914,13 +997,23 @@
                   h(
                     "div",
                     { className: "model-section-head" },
-                    h("h2", { id: "model-catalog" }, "Modeller"),
+                    h("h2", { id: "model-catalog" }, "Modeller",
+                      h("span", { className: "model-count", role: "status", "aria-label": visible.length + " model" }, visible.length)),
+                    doc.models.length > 0 && h("div", { className: "model-filters" },
+                      h("label", { className: "model-query" },
+                        h(Icon, { name: "search", size: 17 }),
+                        h("input", { type: "search", placeholder: "Model ara", "aria-label": "Model ara",
+                          value: query, onChange: (event) => setQuery(event.target.value) })),
+                      h("select", {value: location, "aria-label": "Çalışma yeri", onChange: (event) => setLocation(event.target.value)},
+                        h("option", {value:"all"}, "Tümü"),
+                        h("option", {value:"ai"}, "Sunucu"),
+                        h("option", {value:"compliance"}, "İstemci"))),
                   ),
-                  doc.models.length
+                  visible.length
                     ? h(
                         "div",
                         { className: "model-grid" },
-                        doc.models.map((model) =>
+                        visible.map((model) =>
                           h(ModelCard, {
                             key: model.id,
                             model,
@@ -937,7 +1030,10 @@
                     : h(
                         "p",
                         { className: "model-empty" },
-                        "Katalogda model yok.",
+                        doc.models.length ? "Eşleşen model yok." : "Katalogda model yok.",
+                        doc.models.length > 0 && h("button", {
+                          type: "button", className: "sys-button", onClick: () => {setQuery(""); setLocation("all");},
+                        }, "Filtreleri temizle"),
                       ),
                 ),
               ),

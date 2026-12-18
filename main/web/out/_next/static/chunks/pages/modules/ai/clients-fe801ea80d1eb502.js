@@ -41,9 +41,12 @@
       let C = (e) => {
         let { isOpen: s, onOpenChange: l, clientUuid: m, hostname: b } = e,
           [y, N] = (0, n.useState)([]),
-          [k, w] = (0, n.useState)(!1);
+          [k, w] = (0, n.useState)(!1),
+          [reportFailed, setReportFailed] = n.useState(false);
         (0, n.useEffect)(() => {
           if (!s || !m) return;
+          N([]);
+          setReportFailed(false);
           let e = !1,
             l = async function () {
               let s =
@@ -57,9 +60,13 @@
                 );
                 if (!s.ok) throw Error("HTTP ".concat(s.status));
                 let l = await s.json();
-                e || N(Array.isArray(l) ? l : []);
+                if (!Array.isArray(l)) throw new Error();
+                if (!e) {
+                  N(l);
+                  setReportFailed(false);
+                }
               } catch (s) {
-                e || console.error("Error fetching zombie reports:", s);
+                if (!e) setReportFailed(true);
               } finally {
                 !e && s && w(!1);
               }
@@ -94,7 +101,9 @@
                             label: "Raporlar y\xfckleniyor...",
                           }),
                         })
-                      : _
+                          : reportFailed
+                            ? a.jsx("p", {role: "alert", children: "Süreç raporu alınamadı. Bağlantı yeniden denenecek."})
+                        : _
                         ? (0, a.jsxs)("div", {
                             className: "space-y-4",
                             children: [
@@ -257,52 +266,90 @@
         });
       };
       var z = l(6493);
-      let O = (l(5364).env.NEXT_PUBLIC_VNC_GATEWAY_URL || "").replace(
-        /\/$/,
-        "",
-      );
-      function P(e) {
-        if (!O) return null;
-        let s = new URL(
-            "".concat(O, "/session/").concat(encodeURIComponent(e)),
-          ),
-          l = ["localhost", "127.0.0.1"].includes(s.hostname);
-        return "https:" === s.protocol || l ? s.toString() : null;
+      function VncConsole({ uuid }) {
+        const [session, setSession] = n.useState({ message: "Ağ geçidi denetleniyor…" });
+        n.useEffect(() => {
+          const controller = new AbortController();
+          async function load() {
+            try {
+              const response = await fetch("/api/vnc/gateway", { signal: controller.signal, cache: "no-store" });
+              if (!response.ok) throw new Error();
+              const { url } = await response.json();
+              if (controller.signal.aborted) return;
+              if (!url) {
+                setSession({ message: "Güvenli VNC ağ geçidi yapılandırılmamış." });
+                return;
+              }
+              const base = new URL(url);
+              if (base.protocol !== "https:" || base.username || base.password || base.search || base.hash) throw new Error();
+              base.pathname = base.pathname.replace(/\/$/, "") + "/session/" + encodeURIComponent(uuid);
+              setSession({ src: base.href });
+            } catch {
+              if (!controller.signal.aborted) setSession({ error: true, message: "VNC ağ geçidi adresi alınamadı." });
+            }
+          }
+          load();
+          return () => controller.abort();
+        }, [uuid]);
+        if (session.src) return a.jsx("iframe", {
+          className: "w-full h-full border-0", src: session.src,
+          referrerPolicy: "no-referrer", title: "VNC konsolu",
+        });
+        return a.jsx("div", {
+          className: "flex items-center justify-center h-full",
+          children: a.jsx("p", { role: session.error ? "alert" : "status", children: session.message }),
+        });
       }
       const Envanter = n.lazy(() =>
-        import("/ui/istemci-envanteri-64964e200e3cd04d.js").then(({ createInventoryPage }) => ({
+        import("/ui/istemci-envanteri-bed80ae8df125015.js").then(({ createInventoryPage }) => ({
           default: createInventoryPage(n, z.A, A, "ai", moduleUi.Icon),
         })),
       );
       function Devices() {
-        return n.createElement(n.Suspense, { fallback: n.createElement("p", { role: "status" }, "İstemciler yükleniyor…") }, n.createElement(Envanter));
+        const router = l(9099).useRouter();
+        return n.createElement(n.Suspense, { fallback: n.createElement("p", { role: "status" }, "İstemciler yükleniyor…") },
+          n.createElement(Envanter, {
+            onlineOnly: router.query.durum === "cevrimici",
+            clearStatus: () => router.replace(router.pathname, undefined, { shallow: true }),
+          }));
       }
       function A({ records, verify }) {
         const [filter, setFilter] = n.useState(null);
+        const queryId = n.useRef(0);
+        const simulationId = n.useRef(0);
+        n.useEffect(() => () => {
+          queryId.current++;
+          simulationId.current++;
+        }, []);
         const identity = (item) => JSON.stringify([item.id, item.uuid, item.pmys_device_id]);
         const e = filter ? records.filter(record => filter.has(identity(record))) : records;
         let [A, T] = (0, n.useState)(!0),
           [R, B] = (0, n.useState)(""),
           [K, I] = (0, n.useState)(!1),
           [L, Y] = (0, n.useState)(null),
-          U = async (e) => {
-            if ("Enter" === e.key && R.trim()) {
-              I(!0);
-              try {
-                let e = await w.A.post(
-                  "".concat(S.tE, "/client/ai/query_clients/"),
-                  { query: R },
-                );
-                if (Array.isArray(e.data.results)) {
-                  setFilter(new Set(e.data.results.map(identity)));
-                  Y(e.data.explanation || "Sorgu sonuçları");
-                }
-              } catch (e) {
-                setFilter(null);
-                Y("Sorgu tamamlanamadı.");
-              } finally {
-                I(!1);
-              }
+          changeQuery = value => {
+            queryId.current++;
+            B(value);
+            I(false);
+            Y(null);
+            setFilter(null);
+          },
+          U = async event => {
+            if (event.key !== "Enter" || !R.trim() || K) return;
+            const id = ++queryId.current;
+            I(true);
+            try {
+              const {data} = await w.A.post(S.tE + "/client/ai/query_clients/", {query: R.trim()});
+              if (id !== queryId.current) return;
+              if (!Array.isArray(data.results)) throw new Error();
+              setFilter(new Set(data.results.map(identity)));
+              Y(data.explanation || "Sorgu sonuçları");
+            } catch (error) {
+              if (id !== queryId.current) return;
+              setFilter(new Set());
+              Y(error.response?.data?.error || "Sorgu tamamlanamadı.");
+            } finally {
+              if (id === queryId.current) I(false);
             }
           },
           { isOpen: V, onOpen: D, onOpenChange: G } = (0, m.j)(),
@@ -323,10 +370,12 @@
           [ea, en] = (0, n.useState)(!1),
           [er, ei] = (0, n.useState)(null),
           et = async () => {
-            if ($ && es.trim()) {
+            if ($ && es.trim() && !ea) {
+              const id = ++simulationId.current;
               (en(!0), ei(null));
               try {
                 await verify([$]);
+                if (id !== simulationId.current) return;
                 let e = (
                     await w.A.post(
                       "".concat(S.tE, "/client/ai/simulate_package/"),
@@ -341,12 +390,14 @@
                   s = !1;
                 for (let l = 0; l < 100; l += 1) {
                   await new Promise((e) => setTimeout(e, 2e3));
+                  if (id !== simulationId.current) return;
                   let l = await w.A.get(
                     ""
                       .concat(S.tE, "/client/ai/simulate_package/")
                       .concat(e, "/"),
                     { timeout: 1e4 },
                   );
+                  if (id !== simulationId.current) return;
                   if ("completed" === l.data.status) {
                     (ei(l.data.analysis_data), (s = !0));
                     break;
@@ -359,6 +410,7 @@
                 if (!s) throw Error("Sim\xfclasyon zaman aşımına uğradı.");
               } catch (l) {
                 var e, s;
+                if (id !== simulationId.current) return;
                 (console.error("Simulation Error:", l),
                   alert(
                     w.A.isAxiosError(l)
@@ -373,11 +425,11 @@
                         : "Sim\xfclasyon sırasında bir hata oluştu.",
                   ));
               } finally {
-                en(!1);
+                if (id === simulationId.current) en(false);
               }
             }
           },
-          eb = () => setFilter(null);
+          resetSimulation = () => { simulationId.current++; en(false); ei(null); };
         return (
 
           (0, a.jsxs)(a.Fragment, {
@@ -400,21 +452,7 @@
                         }),
                         (0, a.jsx)(f.h, {
                           className: "p-0 h-[calc(100vh-64px)]",
-                          children:
-                            $ && P($.uuid)
-                              ? (0, a.jsx)("iframe", {
-                                  className: "w-full h-full border-0",
-                                  src: P($.uuid) || void 0,
-                                  title: "VNC konsolu",
-                                })
-                              : (0, a.jsx)("div", {
-                                  className:
-                                    "flex items-center justify-center h-full",
-                                  children: (0, a.jsx)("p", {
-                                    children:
-                                      "Güvenli VNC ağ geçidi yapılandırılmamış.",
-                                  }),
-                                }),
+                          children: V && $ ? a.jsx(VncConsole, { uuid: $.uuid }, $.uuid) : null,
                         }),
                         (0, a.jsx)(g.q, {
                           className: "flex-shrink-0",
@@ -470,7 +508,7 @@
                             type: "search",
                             value: R,
                             onKeyDown: U,
-                            onValueChange: B,
+                            onValueChange: changeQuery,
                           }),
                         }),
                       }),
@@ -486,7 +524,7 @@
                           color: "secondary",
                           variant: "flat",
                           onClose: () => {
-                            (B(""), Y(null), eb());
+                            changeQuery("");
                           },
                           children: ["Analiz: ", L],
                         }),
@@ -579,7 +617,7 @@
                                                 size: "sm",
                                                 variant: "flat",
                                                 onPress: () => {
-                                                  openDevice(e, () => { el(""); ei(null); H(); });
+                                                  openDevice(e, () => { resetSimulation(); el(""); H(); });
                                                 },
                                                 children: "Paket etkisi",
                                               }),
@@ -611,7 +649,7 @@
               (0, a.jsx)(u.Y, {
                 isOpen: J && Boolean($),
                 size: "2xl",
-                onOpenChange: Q,
+                onOpenChange: open => { if (!open) resetSimulation(); Q(open); },
                 children: (0, a.jsx)(j.g, {
                   children: (e) => {
                     var s;
@@ -620,7 +658,7 @@
                         (0, a.jsxs)(p.c, {
                           className: "flex flex-col gap-1",
                           children: [
-                            "Paket değişikliğinin etkileri",
+                            "Paket kaldırma simülasyonu",
                             (0, a.jsxs)("p", {
                               className: "text-xs font-normal text-default-500",
                               children: [
@@ -641,13 +679,15 @@
                                     "\xd6rn: python3, nginx, libc6...",
                                   size: "sm",
                                   value: es,
-                                  onValueChange: el,
+                                  isDisabled: ea,
+                                  onValueChange: value => { el(value); ei(null); },
                                 }),
                                 (0, a.jsx)(v.T, {
                                   className: "pm-button",
                                   "data-tone": "secondary",
                                   color: "secondary",
                                   isLoading: ea,
+                                  isDisabled: ea || !es.trim(),
                                   onPress: et,
                                   children: "Simülasyonu başlat",
                                 }),

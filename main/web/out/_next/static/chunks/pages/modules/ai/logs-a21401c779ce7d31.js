@@ -53,83 +53,114 @@
         E = t(9099),
         v = t(6493),
         T = t(588);
+      const sources = {
+        policy_assignments: "/policy/policy_assignments/",
+        policy_logs: "/policy/policy_logs/",
+        client_audit_logs: "/client/client_logs/?type=alerts",
+      };
       function A() {
-        let { tab: e } = (0, E.useRouter)().query,
-          [a, t] = (0, l.useState)("policy_assignments"),
-          [A, R] = (0, l.useState)(null),
-          [z, C] = (0, l.useState)(null),
-          [I, L] = (0, l.useState)(null),
-          [U, B] = (0, l.useState)([]),
-          [unavailable, setUnavailable] = l.useState({}),
-          mark = (key, failed) => setUnavailable(previous => previous[key] === failed ? previous : {...previous, [key]: failed}),
-          { isOpen: K, onOpen: M, onOpenChange: q } = (0, _.j)(),
-          [Z, G] = (0, l.useState)(null),
-          [H, W] = (0, l.useState)(!1),
-          J = async (e) => {
-            (M(), W(!0), G(null));
+        const router = E.useRouter();
+        const {tab, alert_type, page} = router.query;
+        const selected = typeof tab === "string" && Object.hasOwn(sources,tab) ? tab : "policy_assignments";
+        const diskOnly = selected === "client_audit_logs" && alert_type === "disk_failure";
+        const current = Number.isSafeInteger(Number(page)) && Number(page) > 0 ? Number(page) : 1;
+        const url = new URL(sources[selected], window.location.origin);
+        url.searchParams.set("page", current);
+        if (diskOnly) {
+          url.searchParams.set("action","SECURITY_ALERT");
+          url.searchParams.set("alert_type","disk_failure");
+        }
+        const path = url.pathname + url.search;
+        const [result, setResult] = l.useState(null);
+        const [error, setError] = l.useState("");
+        const [attempt, retry] = l.useState(0);
+        const [refreshing, setRefreshing] = l.useState(false);
+        const { isOpen: K, onOpen: M, onOpenChange: q } = (0, _.j)();
+        const [Z, G] = l.useState(null);
+        const [H, W] = l.useState(false);
+        const analysis = l.useRef(null);
+        function navigate(nextTab, nextPage = 1, filter = false) {
+          const query = {tab:nextTab};
+          if (filter) query.alert_type = "disk_failure";
+          if (nextPage > 1) query.page = nextPage;
+          router.push({pathname:router.pathname, query}, undefined, {shallow:true, scroll:false});
+        }
+        l.useEffect(() => {
+          if (!router.isReady) return;
+          const controller = new AbortController();
+          const {signal} = controller;
+          let timer;
+          async function refresh() {
+            const request = new AbortController();
+            const cancel = () => request.abort();
+            signal.addEventListener("abort", cancel, {once:true});
+            const deadline = setTimeout(cancel, 30000);
             try {
-              let a = await S.A.post(
-                "".concat(T.tE, "/client/ai/analyze_logs/"),
-                { log_id: e.original_id, logs: e.raw_details },
-              );
-              G(a.data);
-            } catch (e) {
-              (console.error(e),
-                G({
-                  ozet: "Sunucu hatası oluştu.",
-                  kok_neden: "Sunucuya ulaşılamadı.",
-                }));
+              const response = await fetch(T.tE + path, {signal:request.signal});
+              if (signal.aborted) return;
+              if (response.status === 404 && current > 1) {
+                const query = { ...router.query };
+                delete query.page;
+                await router.replace({ pathname: router.pathname, query }, undefined, { shallow: true, scroll: false });
+                return;
+              }
+              if (!response.ok) throw new Error(String(response.status));
+              const data = await response.json();
+              const rows = T.ij(data);
+              if (!Array.isArray(rows) || rows.some(row => row == null || typeof row !== "object") ||
+                  (data.count != null && (!Number.isSafeInteger(data.count) || data.count < 0)))
+                throw new Error("Geçersiz kayıt listesi");
+              if (signal.aborted) return;
+              setResult({path, rows, count:data.count ?? rows.length, next:Boolean(data.next)});
+              setError("");
+            } catch {
+              if (!signal.aborted) setError(path);
             } finally {
-              W(!1);
+              signal.removeEventListener("abort", cancel);
+              clearTimeout(deadline);
+              if (!signal.aborted) setRefreshing(false);
+              if (!signal.aborted && current === 1) {
+                const interval = ["client_audit_logs","command_audit_logs"].includes(selected) ? 3000 : 60000;
+                timer = setTimeout(refresh, interval);
+              }
             }
-          },
-          X = (0, l.useCallback)(async () => {
-            try {
-              let [e, a] = await Promise.all([
-                fetch("".concat(T.tE, "/policy/policy_assignments/")).then(
-                  (e) => e.json(),
-                ),
-                fetch("".concat(T.tE, "/policy/policy_logs/")).then((e) =>
-                  e.json(),
-                ),
-              ]);
-              (R((0, T.ij)(e)), C((0, T.ij)(a)), mark("policy", false));
-            } catch (e) {
-              mark("policy", true);
-              console.error("Veri \xe7ekme hatası:", e);
-            }
-          }, []),
-          V = (0, l.useCallback)(async () => {
-            try {
-              let e = new URLSearchParams({ type: "alerts" }),
-                a = await fetch(
-                  "".concat(T.tE, "/client/client_logs/?").concat(e.toString()),
-                );
-              if (!a.ok) throw Error("HTTP ".concat(a.status));
-              L((0, T.ij)(await a.json())); mark("alerts", false);
-            } catch (e) {
-              mark("alerts",true);
-              console.error("G\xfcvenlik logları alınamadı:", e);
-            }
-          }, []);
-        return (
-          (0, l.useEffect)(() => {
-            X();
-            let e = window.setInterval(X, 6e4);
-            return () => window.clearInterval(e);
-          }, [X]),
-          (0, l.useEffect)(() => {
-            V();
-            let e = window.setInterval(V, 3e3);
-            return () => window.clearInterval(e);
-          }, [V]),
-          (0, l.useEffect)(() => {
-            if (["policy_assignments", "policy_logs", "client_audit_logs"].includes(e)) t(e);
-          }, [e]),
-          (0, l.useEffect)(() => {
-            if (A || z || I) {
-              let e = (I || []).filter(item => ["SECURITY_ALERT", "SYSTEM_WARNING", "RESOURCE_WASTE"].includes(item.action)).slice(0, 100);
-              B([
+          }
+          setRefreshing(true);
+          refresh();
+          return () => { controller.abort(); clearTimeout(timer); };
+        }, [router.isReady, path, current, selected, attempt]);
+        l.useEffect(() => () => analysis.current?.abort(), []);
+        function closeAnalysis(opened) {
+          if (!opened) {
+            analysis.current?.abort();
+            analysis.current = null;
+          }
+          q(opened);
+        }
+        async function J(row) {
+          analysis.current?.abort();
+          const request = new AbortController();
+          analysis.current = request;
+          M();
+          W(true);
+          G(null);
+          try {
+            const response = await S.A.post(T.tE + "/client/ai/analyze_logs/",
+              {log_id:row.original_id}, {signal:request.signal});
+            if (analysis.current === request) G(response.data);
+          } catch (failure) {
+            if (analysis.current === request) G({error:failure.response?.data?.error || "Kayıt incelenemedi."});
+          } finally {
+            if (analysis.current === request) W(false);
+          }
+        }
+        const loaded = result?.path === path;
+        const rows = loaded ? result.rows : [];
+        const U = l.useMemo(() => {
+          const A = selected === "policy_assignments" ? rows : [];
+          const z = selected === "policy_logs" ? rows : [];
+          const alerts = selected === "client_audit_logs" ? rows : [];
+          return [
                 {
                   id: "policy_assignments",
                   label: "Politika atamaları",
@@ -139,10 +170,10 @@
                     { key: "assigned_to_username", label: "Atanan kullanıcı" },
                     { key: "created_at", label: "Tarih" },
                   ],
-                  rows: (A || []).map((e) => ({
+                  rows: A.map((e) => ({
                     key: e.id,
-                    policy_type_name: e.policy.policy_type_name,
-                    policy_name: e.policy.name,
+                    policy_type_name: e.policy?.policy_type_name || "—",
+                    policy_name: e.policy?.name || "—",
                     assigned_to_username: e.assigned_to_username,
                     created_at: new Date(e.created_at).toLocaleString("tr-TR"),
                   })),
@@ -153,9 +184,9 @@
                   columns: [
                     { key: "action", label: "Eylem" },
                     { key: "timestamp", label: "Tarih" },
-                    { key: "details", label: "Detaylar" },
+                    { key: "details", label: "Ayrıntılar" },
                   ],
-                  rows: (z || []).slice(0, 100).map((e) => ({
+                  rows: z.map((e) => ({
                     key: e.id,
                     action: e.action,
                     timestamp: new Date(e.timestamp).toLocaleString("tr-TR"),
@@ -175,7 +206,7 @@
                     { key: "details", label: "Ayrıntılar" },
                     { key: "actions", label: "Analiz" },
                   ],
-                  rows: e.map((e) => {
+                  rows: alerts.map((e) => {
                     var a;
                     return {
                       key: e.id,
@@ -196,16 +227,26 @@
                           return e;
                         }
                       })(e.details),
-                      raw_details: JSON.stringify(e.details),
                     };
                   }),
                 },
-              ]);
-            }
-          }, [A, z, I]),
+          ];
+        }, [selected,rows]);
+        const currentColumns = U.find(group => group.id === selected).columns;
+        const controls = (0,s.jsxs)("div", {className:"ai-log-controls", children:[
+          diskOnly && (0,s.jsx)("span",{children:"Disk arızası uyarıları"}),
+          diskOnly && (0,s.jsx)("button",{type:"button",className:"pm-button",onClick:()=>navigate(selected),children:"Tüm güvenlik kayıtları"}),
+          loaded && (0,s.jsx)("span",{className:"text-sm",children:new Intl.NumberFormat("tr-TR").format(result.count) + " kayıt"}),
+          (current > 1 || (loaded && result.next)) && (0,s.jsxs)("div",{className:"flex items-center gap-2 ml-auto",children:[
+            (0,s.jsx)("button",{type:"button",className:"pm-button",disabled:current <= 1,onClick:()=>navigate(selected,current-1,diskOnly),children:"Önceki"}),
+            (0,s.jsx)("span",{children:"Sayfa " + current}),
+            (0,s.jsx)("button",{type:"button",className:"pm-button",disabled:!loaded || !result.next,onClick:()=>navigate(selected,current+1,diskOnly),children:"Sonraki"}),
+          ]}),
+        ]});
+        return (
           (0, s.jsx)(v.A, {
             children: (0, s.jsxs)("div", {
-              className: "ai-log-page flex flex-col gap-4",
+              className: "ai-log-page flex flex-col",
               children: [
                 (0, s.jsxs)("header", {
                   className: "pm-page-head",
@@ -224,15 +265,24 @@
                         }),
                       ],
                     }),
+                    (0, s.jsxs)("button", {
+                      type: "button", className: "pm-button ai-log-refresh",
+                      disabled: refreshing, "aria-busy": refreshing,
+                      onClick: () => retry(count => count + 1),
+                      children: [(0,s.jsx)(moduleUi.Icon, {name:"refresh-cw", size:16}), "Yenile"],
+                    }),
                   ],
                 }),
-                Object.values(unavailable).some(Boolean) && (0,s.jsx)("p",{className:"error-box",role:"alert",children:"Bazı günlükler alınamadı. Bağlantı kurulduğunda kayıtlar yenilenecek."}),
-                !U.length && !Object.values(unavailable).some(Boolean) && (0,s.jsx)("p",{className:"ai-log-loading",role:"status",children:"Kayıtlar yükleniyor…"}),
+                error === path && (0,s.jsxs)("div",{className:"error-box",role:"alert",children:[
+                  "Kayıtlar alınamadı. ",
+                  (0,s.jsx)("button",{type:"button",className:"pm-button",onClick:()=>retry(n=>n+1),children:"Yeniden dene"})
+                ]}),
                 (0, s.jsx)(n.r, {
                   "aria-label": "Kayıt türleri",
+                  classNames: { tabList: "ai-log-types", panel: "ai-log-panel" },
                   items: U,
-                  selectedKey: a,
-                  onSelectionChange: (e) => t(e),
+                  selectedKey: selected,
+                  onSelectionChange: key => {if (key !== selected) navigate(key);},
                   children: (e) =>
                     (0, s.jsx)(
                       i.i,
@@ -243,6 +293,7 @@
                           children: (0, s.jsx)(c.U, {
                             children: (0, s.jsxs)(o.j, {
                               isHeaderSticky: !0,
+                              topContent: controls,
                               "aria-label": "Kayıtlar tablosu",
                               className: "max-h-[70vh]",
                               children: [
@@ -256,7 +307,9 @@
                                     ),
                                 }),
                                 (0, s.jsx)(u.E, {
-                                  emptyContent: "Kayıt bulunamadı.",
+                                  isLoading: !loaded && error !== path,
+                                  loadingContent: "Kayıtlar yükleniyor…",
+                                  emptyContent: error === path ? "Liste alınamadı." : "Kayıt bulunamadı.",
                                   items: e.rows,
                                   children: (e) =>
                                     (0, s.jsx)(
@@ -271,6 +324,7 @@
                                         children: (a) => {
                                           var t;
                                           return (0, s.jsx)(h.w, {
+                                            "data-field": currentColumns.find(column => column.key === a)?.label,
                                             children:
                                               "action" === a
                                                 ? (0, s.jsx)(w.R, {
@@ -299,10 +353,14 @@
                                                     children:
                                                       "SECURITY_ALERT" ===
                                                       e.action
-                                                        ? " ANOMALİ"
-                                                        : e.action,
+                                                        ? "Güvenlik uyarısı"
+                                                        : ({ SYSTEM_WARNING: "Sistem uyarısı", RESOURCE_WASTE: "Kaynak israfı",
+                                                            connected: "Bağlandı", disconnected: "Bağlantı kesildi", login: "Oturum açıldı",
+                                                            register: "Kaydedildi", SCRIPT_RESULT: "Betik sonucu" })[e.action] || e.action,
                                                   })
-                                                : "details" === a
+                                                : "details" === a && e.details !== undefined
+                                                  ? (0, s.jsx)("div", { className: "whitespace-pre-wrap break-words max-w-2xl", children: String(e.details ?? "—") })
+                                                  : "details" === a
                                                   ? (0, s.jsx)("div", {
                                                       className:
                                                         "text-sm max-w-2xl whitespace-normal break-words",
@@ -327,7 +385,7 @@
                                                                   "SECURITY_ALERT" ===
                                                                   e.action
                                                                     ? " "
-                                                                    : "ℹ ",
+                                                                    : "",
                                                                   (null ==
                                                                   (t =
                                                                     e.details_obj)
@@ -345,13 +403,7 @@
                                                                   children:
                                                                     "object" ==
                                                                     typeof e.details_obj
-                                                                      ? JSON.stringify(
-                                                                          e.details_obj,
-                                                                        ).slice(
-                                                                          0,
-                                                                          100,
-                                                                        ) +
-                                                                        "..."
+                                                                      ? JSON.stringify(e.details_obj, null, 2) || "—"
                                                                       : e.details_obj,
                                                                 },
                                                               ),
@@ -393,7 +445,7 @@
                   isOpen: K,
                   scrollBehavior: "inside",
                   size: "2xl",
-                  onOpenChange: q,
+                  onOpenChange: closeAnalysis,
                   children: (0, s.jsx)(f.g, {
                     children: (e) =>
                       (0, s.jsxs)(s.Fragment, {
@@ -430,7 +482,7 @@
                                     }),
                                   ],
                                 })
-                              : Z
+                              : Z?.error ? (0,s.jsx)("p",{role:"alert",className:"error-box",children:Z.error}) : Z
                                 ? (0, s.jsxs)("div", {
                                     className: "space-y-4",
                                     children: [

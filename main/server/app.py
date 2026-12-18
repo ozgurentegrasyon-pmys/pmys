@@ -1,16 +1,19 @@
 import asyncio
 import hmac
 import json
+import logging
 import secrets
 import time
 import uuid
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from html import escape
+from ipaddress import ip_address
 from string import Template
 from urllib.parse import unquote
 
 import httpx
+from cryptography.fernet import InvalidToken
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
@@ -18,7 +21,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from pydantic import BaseModel, Field, ConfigDict, StrictInt
 from websockets.asyncio.client import connect
 
-from . import database, deployment, model_catalog, security, settings, system_settings, tasks
+from . import database, deployment, history, model_catalog, security, settings, system_settings, tasks
 from .settings_store import option
 
 
@@ -44,6 +47,7 @@ class CatalogChange(BaseModel):
 
 class DeviceModules(BaseModel):
     modules: list[str]
+    expected_modules: list[str] | None = None
 
 
 class Heartbeat(BaseModel):
@@ -80,6 +84,23 @@ WEB_MEDIA_TYPES = {
 login_attempts = defaultdict(deque)
 
 
+def delivery_payload(task):
+    delivery = {
+        "device_id": task["device_id"],
+        "task_id": task["id"],
+        "action": task["action"],
+        "result": json.loads(security.unseal(task["result"]) or "{}"),
+        "success": task["status"] == "succeeded",
+        "status": task["status"],
+        "error": task["error"] or "",
+    }
+    if task["module"] == "aeks" and task["action"] == "posture_query":
+        payload = json.loads(security.unseal(task["payload"]) or "{}")
+        if isinstance(payload, dict):
+            delivery["query"] = {key: payload.get(key) for key in ("query_type", "query_param")}
+    return delivery
+
+
 async def deliver_pending():
     async with httpx.AsyncClient(timeout=30) as client:
         while True:
@@ -98,15 +119,7 @@ async def deliver_pending():
                         response = await client.post(
                             settings.module_url(task["module"]) + "/internal/agent/result",
                             headers={"X-PMYS-Internal": settings.INTERNAL_TOKEN},
-                            json={
-                                "device_id": task["device_id"],
-                                "task_id": task["id"],
-                                "action": task["action"],
-                                "result": json.loads(security.unseal(task["result"]) or "{}"),
-                                "success": task["status"] == "succeeded",
-                                "status": task["status"],
-                                "error": task["error"] or "",
-                            },
+                            json=delivery_payload(task),
                         )
                         if response.is_success:
                             delivered = True
@@ -117,6 +130,10 @@ async def deliver_pending():
                                 )
                     except httpx.HTTPError:
                         pass
+                    except (InvalidToken, ValueError, TypeError, KeyError, RecursionError) as error:
+                        logging.getLogger(__name__).warning(
+                            "Görev sonucu aktarılamadı (%s, %s)", task["id"], type(error).__name__
+                        )
                     if not delivered:
                         delay = min(300, 5 * 2 ** min(task["delivery_attempts"], 6))
                         with database.connection(True) as db:
@@ -149,6 +166,11 @@ app = FastAPI(title="PMYS", lifespan=lifespan, docs_url=None, redoc_url=None, op
 
 @app.exception_handler(RequestValidationError)
 async def invalid_input(request, exc):
+    if request.url.path in ("/api/setup", "/api/auth/login"):
+        return JSONResponse(
+            status_code=422,
+            content={"detail": "Kullanıcı adı 3–64 karakter, parola 10–256 karakter olmalıdır. Kullanıcı adında Latin harfleri, rakam, nokta, tire ve alt çizgi kullanabilirsiniz."},
+        )
     if request.url.path == "/api/model-repository":
         return JSONResponse(status_code=422, content={"detail": "Model kaydının biçimi geçersiz. Alanları kontrol edin."})
     if request.url.path.startswith("/api/system/settings"):
@@ -181,7 +203,7 @@ def bootstrap():
 
 @app.post("/api/setup")
 def setup(body: Credentials):
-    if not settings.SETUP_TOKEN or not hmac.compare_digest(body.setup_token, settings.SETUP_TOKEN):
+    if not settings.SETUP_TOKEN or not hmac.compare_digest(body.setup_token.encode(), settings.SETUP_TOKEN.encode()):
         raise HTTPException(403, "Kurulum anahtarı doğrulanamadı")
     with database.connection(True) as db:
         if db.execute("SELECT 1 FROM users LIMIT 1").fetchone():
@@ -304,7 +326,7 @@ async def modules(request: Request):
                         + deployment.descriptor(module).get("health_path", "/health/"),
                         headers={"X-PMYS-Internal": settings.INTERNAL_TOKEN},
                     )
-                    status = "ready" if response.is_success else "error"
+                    status = "ready" if deployment.healthy(response, module) else "error"
                 except httpx.HTTPError:
                     status = "unavailable"
             model_ids = list(dict.fromkeys(model_id for slot, model_id in bindings.items() if model_catalog.SLOTS[slot] == module))
@@ -317,13 +339,13 @@ async def modules(request: Request):
 
 @app.get("/api/preflight")
 async def preflight(request: Request):
-    security.admin(request)
+    security.settings_admin(request)
     return await asyncio.to_thread(deployment.preflight)
 
 
 @app.post("/api/installations")
 def start_installation(body: InstallRequest, request: Request):
-    user = security.admin(request)
+    user = security.settings_admin(request)
     result = deployment.begin(body.modules, body.pull)
     database.audit(user["username"], "install", ",".join(body.modules))
     return result
@@ -331,7 +353,7 @@ def start_installation(body: InstallRequest, request: Request):
 
 @app.get("/api/installations")
 def installation_list(request: Request):
-    security.admin(request)
+    security.settings_admin(request)
     with database.connection() as db:
         return [
             dict(row)
@@ -341,12 +363,18 @@ def installation_list(request: Request):
 
 @app.get("/api/installations/{job_id}")
 def installation_detail(job_id: str, request: Request):
-    security.admin(request)
+    security.settings_admin(request)
     with database.connection() as db:
         row = db.execute("SELECT * FROM installations WHERE id=?", (job_id,)).fetchone()
     if not row:
         raise HTTPException(404, "Kurulum bulunamadı")
     return dict(row)
+
+
+@app.get("/api/vnc/gateway")
+def vnc_gateway(request: Request):
+    security.admin(request)
+    return {"url": option("PMYS_VNC_GATEWAY_URL", "")}
 
 
 @app.get("/api/devices")
@@ -371,17 +399,21 @@ def devices(request: Request):
 @app.patch("/api/devices/{device_id}")
 def change_device(device_id: str, body: DeviceModules, request: Request):
     user = security.admin(request)
-    selected = body.modules
-    installed = database.state("installed_modules", [])
-    if any(value not in installed for value in selected):
-        raise HTTPException(400, "İstemciye yalnızca kurulu modüller atanabilir")
+    selected = set(body.modules)
     with database.connection(True) as db:
-        cursor = db.execute(
-            "UPDATE devices SET modules=? WHERE id=?",
-            (json.dumps(sorted(set(selected))), device_id),
-        )
-        if cursor.rowcount != 1:
+        row = db.execute("SELECT modules FROM devices WHERE id=?", (device_id,)).fetchone()
+        if not row:
             raise HTTPException(404, "İstemci bulunamadı")
+        assigned = set(json.loads(row["modules"]))
+        if body.expected_modules is not None and set(body.expected_modules) != assigned:
+            raise HTTPException(409, "İstemcinin modülleri değişti. Listeyi yenileyip tekrar deneyin.")
+        if not selected.issubset(database.state("installed_modules", [])):
+            raise HTTPException(400, "İstemciye yalnızca kurulu modüller atanabilir")
+        db.execute(
+            "UPDATE devices SET modules=? WHERE id=?",
+            (json.dumps(sorted(selected)), device_id),
+        )
+        tasks.withdraw_modules(db, device_id, assigned - selected)
     database.audit(user["username"], "device_modules", device_id)
     return {"ok": True}
 
@@ -402,6 +434,7 @@ def enrollment_key(request: Request):
 
 @app.post("/api/agent/enroll")
 def enroll(body: Enrollment):
+    inventory = tasks.serialize_inventory(body.inventory)
     token = secrets.token_urlsafe(48)
     device_id = str(uuid.uuid4())
     now = time.time()
@@ -413,7 +446,10 @@ def enroll(body: Enrollment):
                 (key_hash, body.request_id, body.machine_id, now),
             ).fetchone()
             if receipt:
-                return json.loads(security.unseal(receipt["response"]))
+                response = json.loads(security.unseal(receipt["response"]))
+                current = tasks.current_device(db, response["device_id"], security.digest(response["token"]))
+                response["modules"] = json.loads(current["modules"])
+                return response
         key = db.execute(
             "SELECT * FROM enrollment_keys WHERE token_hash=? AND expires>? AND uses_left>0",
             (key_hash, now),
@@ -426,9 +462,10 @@ def enroll(body: Enrollment):
         if existing:
             device_id = existing["id"]
             assigned = json.loads(existing["modules"])
+            db.execute("DELETE FROM enrollment_receipts WHERE machine_id=?", (body.machine_id,))
             db.execute(
                 "UPDATE devices SET token_hash=?,inventory=?,name=?,last_seen=? WHERE id=?",
-                (security.digest(token), json.dumps(body.inventory), str(body.inventory.get("hostname") or existing["name"])[:128], now, device_id),
+                (security.digest(token), inventory, (body.inventory.get("hostname") or existing["name"])[:128], now, device_id),
             )
             db.execute(
                 "UPDATE tasks SET recovery_pending=1 WHERE device_id=? AND status='running'",
@@ -442,8 +479,8 @@ def enroll(body: Enrollment):
                     device_id,
                     body.machine_id,
                     security.digest(token),
-                    str(body.inventory.get("hostname", "Pardus"))[:128],
-                    json.dumps(body.inventory),
+                    (body.inventory.get("hostname") or "Pardus")[:128],
+                    inventory,
                     json.dumps(assigned),
                     now,
                     now,
@@ -475,13 +512,15 @@ async def heartbeat(body: Heartbeat, request: Request):
         raise HTTPException(413, "Ajan verisi çok büyük")
     inventory = body.inventory
     telemetry = body.telemetry
-    enabled = json.loads(device["modules"])
+    serialized = tasks.serialize_inventory(inventory, telemetry)
     with database.connection(True) as db:
+        current = tasks.current_device(db, device["id"], device["token_hash"])
+        enabled = json.loads(current["modules"])
         db.execute(
             "UPDATE devices SET inventory=?,name=?,last_seen=? WHERE id=?",
             (
-                json.dumps(inventory),
-                str(inventory.get("hostname", device["name"]))[:128],
+                serialized,
+                (inventory.get("hostname") or current["name"])[:128],
                 time.time(),
                 device["id"],
             ),
@@ -529,10 +568,12 @@ async def heartbeat(body: Heartbeat, request: Request):
 @app.post("/api/agent/tasks/claim")
 async def task_claim(request: Request):
     device = security.agent(request)
-    body = await request.json()
     try:
+        body = await request.json()
+        if not isinstance(body, dict) or not isinstance(body.get("request_id"), str):
+            raise ValueError
         request_id = str(uuid.UUID(body["request_id"]))
-    except (KeyError, ValueError, TypeError):
+    except (ValueError, RecursionError):
         raise HTTPException(400, "Geçerli istek kimliği gerekli")
     ready = body.get("ready_modules")
     if ready is not None and (
@@ -559,7 +600,11 @@ def task_status(task_id: str, request: Request):
 @app.post("/api/agent/tasks/{task_id}/result")
 async def task_result(task_id: str, request: Request):
     device = security.agent(request)
-    result = tasks.finish(device["id"], task_id, await request.json())
+    try:
+        body = await request.json()
+    except (ValueError, RecursionError):
+        raise HTTPException(400, "Görev sonucu geçerli JSON olmalıdır")
+    result = tasks.finish(device["id"], task_id, body, device["token_hash"])
     return {"id": task_id, "status": result["status"]}
 
 
@@ -589,27 +634,29 @@ def change_catalog(body: CatalogChange, request: Request):
     return JSONResponse(model_catalog.document(True), status_code=202 if job else 200)
 
 
-def history_page(db, table, query, page, snapshot, paged):
-    if snapshot is None:
-        snapshot = db.execute(f"SELECT COALESCE(MAX(rowid),0) FROM {table}").fetchone()[0]
-    rows = db.execute(
-        query + f" WHERE {table}.rowid<=? ORDER BY {table}.created DESC, {table}.id DESC LIMIT 201 OFFSET ?",
-        (snapshot, (page - 1) * 200),
-    ).fetchall()
-    items = [dict(row) for row in rows[:200]]
-    if paged:
-        return {"items": items, "page": page, "snapshot": snapshot, "has_next": len(rows) > 200}
-    return items
-
-
 @app.get("/api/tasks")
-def task_list(request: Request, page: int = Query(1, ge=1, le=1000000000), snapshot: int | None = Query(None, ge=0, le=9223372036854775807), paged: bool = False):
+def task_list(
+    request: Request,
+    page: int = Query(1, ge=1, le=1000000000),
+    snapshot: int | None = Query(None, ge=0, le=9223372036854775807),
+    paged: bool = False,
+    overview: bool = False,
+    days: int = Query(0, ge=0, le=3650),
+    limit: int = Query(200, ge=1, le=200),
+    q: str = Query("", max_length=120),
+    status: str = Query("", max_length=16),
+    module: str = Query("", max_length=40),
+):
     security.admin(request)
+    query = (
+        "SELECT tasks.id,device_id,devices.name,module,action,status,cancelled,tasks.created,started,finished,error "
+        "FROM tasks JOIN devices ON devices.id=device_id"
+    )
     with database.connection() as db:
-        return history_page(
-            db, "tasks",
-            "SELECT tasks.id,device_id,devices.name,module,action,status,cancelled,tasks.created,started,finished,error "
-            "FROM tasks JOIN devices ON devices.id=device_id", page, snapshot, paged,
+        if overview:
+            return history.overview(db, query, days)
+        return history.history_page(
+            db, "tasks", query, page, snapshot, paged, limit, days, q, status=status, module=module
         )
 
 
@@ -662,16 +709,27 @@ def admin_cancel(task_id: str, request: Request):
 
 
 @app.get("/api/audit")
-def audit_list(request: Request, page: int = Query(1, ge=1, le=1000000000), snapshot: int | None = Query(None, ge=0, le=9223372036854775807), paged: bool = False):
+def audit_list(
+    request: Request,
+    page: int = Query(1, ge=1, le=1000000000),
+    snapshot: int | None = Query(None, ge=0, le=9223372036854775807),
+    paged: bool = False,
+    days: int = Query(0, ge=0, le=3650),
+    limit: int = Query(200, ge=1, le=200),
+    q: str = Query("", max_length=120),
+    category: str = Query("", max_length=16),
+):
     security.admin(request)
     with database.connection() as db:
-        return history_page(db, "audit", "SELECT * FROM audit", page, snapshot, paged)
+        return history.history_page(
+            db, "audit", "SELECT * FROM audit", page, snapshot, paged, limit, days, q, category=category
+        )
 
 
 @app.get("/api/downloads/agent")
 def download_agent(request: Request):
     security.admin(request)
-    path = settings.ROOT / "dist" / "pmys-agent_0.1.3-1_amd64.deb"
+    path = settings.ROOT / "dist" / "pmys-agent_0.1.3-3_amd64.deb"
     if not path.is_file():
         raise HTTPException(503, "Ajan paketi sunucuda bulunamadı.")
     return FileResponse(
@@ -735,7 +793,9 @@ async def proxy(module, path, request, template=False):
         or "\x00" in normalized
     ):
         raise HTTPException(400, "Geçersiz yol")
-    if module == "aeks" and normalized.strip("/") == "api/admin/settings/network" and request.method not in ("GET", "HEAD"):
+    if module == "aeks" and request.method not in ("GET", "HEAD") and (
+        normalized == "api/admin/settings/network" or normalized.startswith("api/admin/profile/")
+    ):
         security.settings_admin(request)
     if normalized.startswith("internal/") and normalized != "internal/summary":
         raise HTTPException(403, "Bu servis uç noktasına erişilemiyor")
@@ -754,6 +814,14 @@ async def proxy(module, path, request, template=False):
         "X-Forwarded-Host": request.headers.get("host", ""),
         "X-Forwarded-Proto": request.url.scheme,
     }
+    if module == "aeks":
+        if normalized != "health" and not normalized.startswith("static/"):
+            headers["X-PMYS-Session"] = security.digest("aeks:" + user["csrf"])
+    if module == "compliance" and request.client:
+        try:
+            headers["X-Forwarded-For"] = str(ip_address(request.client.host))
+        except ValueError:
+            pass
     for name in ("content-type", "accept", "x-requested-with", "referer", "range", "x-laps-grant"):
         if name in request.headers:
             headers[name] = request.headers[name]

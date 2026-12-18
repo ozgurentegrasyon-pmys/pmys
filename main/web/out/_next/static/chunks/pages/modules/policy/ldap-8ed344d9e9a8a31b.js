@@ -90,37 +90,89 @@
               { filename: t, blob: await a.blob() }
             );
           },
-          async validateImport(e) {
-            let n = new FormData();
-            n.append("file", e);
-            let r = await fetch("".concat(b, "/ldap/api/import/validate/"), {
-                method: "POST",
-                body: n,
-              }),
-              s = await r.json().catch(() => ({}));
-            if (!r.ok)
-              throw Error(
-                (null == s ? void 0 : s.error) ||
-                  "İçe aktarılacak veriler doğrulanamadı.",
-              );
-            return s;
+          async validateImport(file) {
+            const body = new FormData();
+            body.append("file", file);
+            const response = await fetch(b + "/ldap/api/import/validate/", { method:"POST", body });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok || !Array.isArray(data.changes)) {
+              throw new Error(data.error || data.detail || "Dosya doğrulanamadı.");
+            }
+            return data;
           },
-          async applyImport(e) {
-            let n = new FormData();
-            (e.planId && n.append("planId", e.planId),
-              e.file && n.append("file", e.file));
-            let r = await fetch("".concat(b, "/ldap/api/import/apply/"), {
-                method: "POST",
-                body: n,
-              }),
-              s = await r.json().catch(() => ({}));
-            if (!r.ok)
-              throw Error(
-                (null == s ? void 0 : s.error) || "İçe aktarma tamamlanamadı.",
-              );
-            return s;
+          async applyImport(applyToken) {
+            const result = await this.write("import/apply/", "POST", {applyToken});
+            if (result.summary?.failed || !result.summary?.succeeded) throw new Error("Dosya tamamen aktarılamadı. Dizini yenileyin.");
+            return result;
           },
         };
+      function ImportDialog({close, refresh}) {
+        const [file, setFile] = i.useState(null);
+        const [plan, setPlan] = i.useState(null);
+        const [busy, setBusy] = i.useState("");
+        const [error, setError] = i.useState("");
+        const pending = i.useRef(false);
+        const h = i.createElement;
+        const kinds = {user:"Kullanıcı", group:"Grup", organization:"Kuruluş"};
+        const actions = {create:"Ekle", update:"Güncelle", move:"Taşı", membership_add:"Üye ekle"};
+        const names = {givenName:"ad", sn:"soyad", mail:"e-posta", phone:"telefon", isActive:"hesap durumu",
+          homeDirectory:"ev dizini", loginShell:"kabuk", uidNumber:"kullanıcı no.", gidNumber:"grup no."};
+        const canApply = plan?.canApply && plan.applyToken && !plan.blockers?.length;
+        const stop = () => { if (!pending.current) close(); };
+        async function submit(apply) {
+          if (pending.current || !file || (apply && !canApply)) return;
+          pending.current = true;
+          setBusy(apply ? "apply" : "validate");
+          setError("");
+          try {
+            if (apply) {
+              const result = await N.applyImport(plan.applyToken);
+              close();
+              await refresh();
+              alert(result.summary.succeeded + " değişiklik uygulandı.");
+            } else {
+              setPlan(null);
+              setPlan(await N.validateImport(file));
+            }
+          } catch (error) {
+            setPlan(null);
+            setError(error.message || "Dosya işlenemedi.");
+          } finally {
+            pending.current = false;
+            setBusy("");
+          }
+        }
+        function describe(row) {
+          const details = (row.fields || []).map(key => names[key] || key);
+          if (row.action === "move") details.push("Yeni konum: " + row.primary);
+          if (row.targetDn) details.push(row.targetDn);
+          for (const dn of row.added || row.groups || []) details.push("Gruba ekle: " + dn);
+          for (const dn of row.removed || []) details.push("Gruptan çıkar: " + dn);
+          if (!details.length && row.action === "update") details.push("Açıklama");
+          return details.join(" · ");
+        }
+        return h(P,{title:"İçe aktar", error, onClose:stop,
+          footer:h("div",{className:"flex justify-end gap-2"},
+            h("button",{type:"button",className:"pm-button","data-tone":"neutral",disabled:!!busy,onClick:stop},"Kapat"),
+            h("button",{type:"button",className:"pm-button","data-tone":"primary",disabled:!!busy || !canApply,onClick:()=>submit(true)},busy==="apply"?"Uygulanıyor…":"Uygula"))},
+          h("div",{className:"space-y-4"},
+            h("div",{className:"flex flex-wrap items-center gap-3"},
+              h("label",null,"JSON veya LDIF dosyası",
+                h("input",{type:"file",className:"block mt-2 max-w-full",accept:".json,.ldif,application/json,text/ldif",
+                  disabled:!!busy,onChange:event=>{setFile(event.target.files?.[0] || null);setPlan(null);setError("");}})),
+              h("button",{type:"button",className:"pm-button","data-tone":"neutral",disabled:!!busy || !file,
+                onClick:()=>submit(false)},busy==="validate"?"Doğrulanıyor…":"Doğrula")),
+            plan && h("div",{className:"space-y-3"},
+              plan.blockers?.length>0 && h("div",{className:"error-box",role:"alert"},
+                ...plan.blockers.map((row,index)=>h("p",{key:index},row.reason))),
+              h("p",{role:"status",className:"font-semibold"},plan.changes.length
+                ? "Planlanan değişiklikler (" + plan.changes.length + ")" : plan.blockers?.length ? "Dosyayı düzeltip yeniden doğrulayın." : "Tüm kayıtlar güncel."),
+              plan.changes.length>0 && h("div",{className:"overflow-x-auto"},
+                h("table",{className:"w-full text-sm","aria-label":"Planlanan değişiklikler"},
+                  h("thead",null,h("tr",null,...["Kayıt","İşlem","Hedef","Ayrıntı"].map(name=>h("th",{key:name,className:"p-2 text-left"},name)))),
+                  h("tbody",null,...plan.changes.map((row,index)=>h("tr",{key:index,className:"border-t"},
+                    ...[kinds[row.kind],actions[row.action],row.dn,describe(row)].map((text,key)=>h("td",{key,className:"p-2 align-top",style:{overflowWrap:"anywhere"}},text))))))))));
+      }
       function k(e, n) {
         return e.organizations.find((e) => e.dn === n);
       }
@@ -189,8 +241,8 @@
             () =>
               f
                 ? (function (e, n) {
-                    let r = n.trim().toLowerCase(),
-                      s = (e) => !r || (e || "").toLowerCase().includes(r),
+                    let r = n.trim().toLocaleLowerCase("tr-TR"),
+                      s = (e) => !r || (e || "").toLocaleLowerCase("tr-TR").includes(r),
                       a = {
                         id: e.domain,
                         dn: e.domain,
@@ -263,11 +315,7 @@
                 : null,
             [f, U],
           ),
-          [ec, eu] = (0, i.useState)(!1),
-          [em, eh] = (0, i.useState)(null),
-          [ep, ex] = (0, i.useState)(null),
-          [eg, ej] = (0, i.useState)(!1),
-          [ef, ev] = (0, i.useState)(!1);
+          [ec, eu] = (0, i.useState)(false);
         (0, i.useEffect)(() => {
           if (!B || es.dn || es.manualUidGid || !es.organizationDn) return;
           let current = true;
@@ -388,7 +436,8 @@
           eC = () => {
             if (!es.uid || !es.givenName || !es.sn || !es.organizationDn)
               return alert("Kullanıcı adı, ad ve soyad girin, ardından bir kuruluş seçin.");
-            if (eT) return alert("uidNumber geçersiz veya kullanımda.");
+            if (eT) return alert("Kullanıcı numarası geçersiz veya kullanımda.");
+            if (invalidGid) return alert("Grup numarası 10000 ve 2147483647 arasında bir tam sayı olmalıdır.");
             const user = {uid: es.uid, givenName: es.givenName, sn: es.sn, mail: es.mail,
               phone: es.phone, isActive: es.isActive, homeDirectory: es.manualHome ? es.homeDirectory : eO};
             if (es.userPassword) user.userPassword = es.userPassword;
@@ -399,29 +448,24 @@
             const membership = {organizationDn: es.organizationDn, groupDns: es.groupDns};
             const primary = eo.find(row => row.org === es.organizationDn && es.groupDns.includes(row.key));
             const payload = es.dn ? {...user, ...membership} : {...membership, groupDn: primary?.key, user};
+            if (es.dn) {
+              const before = f.organizations.flatMap(org => org.users).find(row => row.dn === es.dn);
+              if (!before) return alert("Kullanıcı kaydı bulunamadı. Dizini yenileyin.");
+              for (const [key,value] of Object.entries(user)) if (before[key] === value) delete payload[key];
+              if (f.organizations.find(org => org.users.includes(before))?.dn === es.organizationDn) delete payload.organizationDn;
+              const previous = directoryMemberships(before, f);
+              if (previous.length === es.groupDns.length && es.groupDns.every(dn => previous.includes(dn))) delete payload.groupDns;
+            }
             return saveDirectory(() => N.write("users/" + (es.dn ? yDn(es.dn) + "/" : ""),
               es.dn ? "PUT" : "POST", payload), Z, saved => selectNode("user", es.dn, saved.dn, es.organizationDn));
           },
           eP = (0, i.useMemo)(() => {
             if (!f || !es.organizationDn) return new Set();
-            let e = k(f, es.organizationDn),
-              n = new Set();
-            return (
-              null == e ||
-                e.users.forEach((e) => {
-                  null != e.uidNumber &&
-                    e.dn !== es.dn &&
-                    n.add(Number(e.uidNumber));
-                }),
-              n
-            );
+            return new Set(f.organizations.flatMap(org => org.users)
+              .filter(user => user.dn !== es.dn && user.uidNumber != null).map(user => Number(user.uidNumber)));
           }, [f, es.organizationDn, es.dn]),
-          eT =
-            !!es.manualUidGid &&
-            (null == es.uidNumber ||
-              Number.isNaN(Number(es.uidNumber)) ||
-              1e4 > Number(es.uidNumber) ||
-              eP.has(Number(es.uidNumber))),
+          eT = es.manualUidGid && (!Number.isInteger(es.uidNumber) || es.uidNumber < 10000 || es.uidNumber > 2147483647 || eP.has(es.uidNumber)),
+          invalidGid = es.manualUidGid && (!Number.isInteger(es.gidNumber) || es.gidNumber < 10000 || es.gidNumber > 2147483647),
           eO = (0, i.useMemo)(() => {
             let e = (es.uid || "").trim();
             return e ? "/home/".concat(e) : "";
@@ -452,7 +496,7 @@
           },
           eU = async () => {
             if (!f) return;
-            let e = null != J ? J : { kind: "domain", dn: f.domain };
+            let e = eb && J ? J : { kind: "domain", dn: f.domain };
             Y(!1);
             try {
               if ("json" === F) {
@@ -715,10 +759,9 @@
                                 (0, s.jsxs)(d.T, {
                                   className: "pm-button",
                                   title: "İçe aktar",
-                                  "aria-describedby": "pcy-import-unavailable",
                                   "data-tone": "warning",
                                   color: "warning",
-                                  isDisabled: !0,
+                                  isDisabled: !f || b,
                                   onPress: () => eu(!0),
                                   children: [
                                     (0, s.jsx)(moduleUi.Icon, {
@@ -742,11 +785,6 @@
                                     }),
                                     "Dışa aktar",
                                   ],
-                                }),
-                                (0, s.jsx)("p", {
-                                  id: "pcy-import-unavailable",
-                                  className: "pcy-import-note",
-                                  children: "Bu kurulumda içe aktarma kapalı.",
                                 }),
                               ],
                             }),
@@ -1308,276 +1346,7 @@
                   ],
                 }),
               }),
-            ec &&
-              (0, s.jsx)(P, {
-                title: "İçe aktar",
-                onClose: () => {
-                  (eu(!1), eh(null), ex(null), ej(!1), ev(!1));
-                },
-                children: (0, s.jsxs)("div", {
-                  className: "space-y-4",
-                  children: [
-                    (0, s.jsxs)("div", {
-                      className: "pm-card rounded-xl border p-4 space-y-2",
-                      children: [
-                        (0, s.jsx)("div", {
-                          className: "font-semibold",
-                          children: "1. Dosya seçin (.json veya .ldif)",
-                        }),
-                        (0, s.jsx)("input", {
-                          type: "file",
-                          accept: ".json,.ldif,application/json,text/plain",
-                          onChange: (e) => {
-                            var n;
-                            (eh(
-                              (null == (n = e.target.files) ? void 0 : n[0]) ||
-                                null,
-                            ),
-                              ex(null));
-                          },
-                        }),
-                        em &&
-                          (0, s.jsxs)("div", {
-                            className: "text-xs text-gray-600",
-                            children: [
-                              "Se\xe7ili: ",
-                              (0, s.jsx)("span", {
-                                className: "font-mono",
-                                children: em.name,
-                              }),
-                              " (",
-                              Math.ceil(em.size / 1024),
-                              " KB)",
-                            ],
-                          }),
-                        (0, s.jsx)("div", {
-                          className: "flex gap-2",
-                          children: (0, s.jsx)(d.T, {
-                            className: "pm-button",
-                            "data-tone": "neutral",
-                            color: "default",
-                            isDisabled: !em || eg,
-                            onPress: async () => {
-                              if (em)
-                                try {
-                                  ej(!0);
-                                  let e = await N.validateImport(em);
-                                  ex(e);
-                                } catch (e) {
-                                  alert(
-                                    e.message ||
-                                      "İçe aktarılacak veriler doğrulanamadı.",
-                                  );
-                                } finally {
-                                  ej(!1);
-                                }
-                            },
-                            children: eg ? "Doğrulanıyor..." : "Doğrula",
-                          }),
-                        }),
-                      ],
-                    }),
-                    ep &&
-                      (0, s.jsxs)("div", {
-                        className: "pm-card rounded-xl border p-4 space-y-3",
-                        children: [
-                          (0, s.jsx)("div", {
-                            className: "font-semibold",
-                            children: "2. Önizleme",
-                          }),
-                          ep.summary &&
-                            (0, s.jsx)("div", {
-                              className:
-                                "grid grid-cols-2 md:grid-cols-3 gap-3",
-                              children: Object.entries(ep.summary).map((e) => {
-                                let [n, r] = e;
-                                return (0, s.jsxs)(
-                                  "div",
-                                  {
-                                    className: "border rounded-lg p-3",
-                                    children: [
-                                      (0, s.jsx)("div", {
-                                        className:
-                                          "text-xs uppercase text-gray-500",
-                                        children: n,
-                                      }),
-                                      (0, s.jsx)("div", {
-                                        className: "text-xl font-semibold",
-                                        children: String(r),
-                                      }),
-                                    ],
-                                  },
-                                  n,
-                                );
-                              }),
-                            }),
-                          Array.isArray(ep.blockers) &&
-                            ep.blockers.length > 0 &&
-                            (0, s.jsxs)("div", {
-                              className: "rounded-lg border border-red-200 p-3",
-                              children: [
-                                (0, s.jsx)("div", {
-                                  className: "font-medium text-red-700 mb-2",
-                                  children: "İçe aktarmayı engelleyen hatalar",
-                                }),
-                                (0, s.jsxs)(u.j, {
-                                  "aria-label": "İşlemi engelleyen durumlar",
-                                  children: [
-                                    (0, s.jsxs)(m.X, {
-                                      children: [
-                                        (0, s.jsx)(h.e, { children: "T\xfcr" }),
-                                        (0, s.jsx)(h.e, { children: "Neden" }),
-                                      ],
-                                    }),
-                                    (0, s.jsx)(p.E, {
-                                      children: ep.blockers.map((e, n) =>
-                                        (0, s.jsxs)(
-                                          x.s,
-                                          {
-                                            children: [
-                                              (0, s.jsx)(g.w, {
-                                                children: e.kind || "-",
-                                              }),
-                                              (0, s.jsx)(g.w, {
-                                                children:
-                                                  e.reason || JSON.stringify(e),
-                                              }),
-                                            ],
-                                          },
-                                          n,
-                                        ),
-                                      ),
-                                    }),
-                                  ],
-                                }),
-                                (0, s.jsx)("div", {
-                                  className: "text-xs text-gray-600 mt-2",
-                                  children:
-                                    "İçe aktarabilmek için önce bu hataları giderin.",
-                                }),
-                              ],
-                            }),
-                          Array.isArray(ep.items) &&
-                            ep.items.length > 0 &&
-                            (0, s.jsxs)("div", {
-                              className: "space-y-2",
-                              children: [
-                                (0, s.jsx)("div", {
-                                  className: "font-medium",
-                                  children: "Uygulanacak işlemler",
-                                }),
-                                (0, s.jsxs)(u.j, {
-                                  "aria-label": "Planlanan değişiklikler",
-                                  children: [
-                                    (0, s.jsxs)(m.X, {
-                                      children: [
-                                        (0, s.jsx)(h.e, { children: "İşlem" }),
-                                        (0, s.jsx)(h.e, { children: "Hedef" }),
-                                        (0, s.jsx)(h.e, { children: "Detay" }),
-                                      ],
-                                    }),
-                                    (0, s.jsx)(p.E, {
-                                      children: ep.items.map((e, n) =>
-                                        (0, s.jsxs)(
-                                          x.s,
-                                          {
-                                            children: [
-                                              (0, s.jsx)(g.w, {
-                                                children:
-                                                  e.action || e.kind || "-",
-                                              }),
-                                              (0, s.jsx)(g.w, {
-                                                children:
-                                                  e.dn || e.target || "-",
-                                              }),
-                                              (0, s.jsx)(g.w, {
-                                                className: "max-w-[420px]",
-                                                children: (0, s.jsx)("pre", {
-                                                  className:
-                                                    "whitespace-pre-wrap text-xs",
-                                                  children:
-                                                    e.note ||
-                                                    e.reason ||
-                                                    e.name ||
-                                                    "-",
-                                                }),
-                                              }),
-                                            ],
-                                          },
-                                          n,
-                                        ),
-                                      ),
-                                    }),
-                                  ],
-                                }),
-                              ],
-                            }),
-                          (0, s.jsxs)("details", {
-                            className: "rounded-lg border p-3",
-                            children: [
-                              (0, s.jsx)("summary", {
-                                className: "cursor-pointer text-sm",
-                                children: "Ham doğrulama \xe7ıktısı (JSON)",
-                              }),
-                              (0, s.jsx)("pre", {
-                                className:
-                                  "text-xs mt-2 overflow-auto max-h-72",
-                                children: JSON.stringify(ep, null, 2),
-                              }),
-                            ],
-                          }),
-                        ],
-                      }),
-                    (0, s.jsxs)("div", {
-                      className: "flex justify-end gap-2",
-                      children: [
-                        (0, s.jsx)(d.T, {
-                          className: "pm-button",
-                          "data-tone": "neutral",
-                          variant: "bordered",
-                          onPress: () => {
-                            (eu(!1), eh(null), ex(null));
-                          },
-                          children: "Kapat",
-                        }),
-                        (0, s.jsx)(d.T, {
-                          className: "pm-button",
-                          "data-tone": "primary",
-                          color: "primary",
-                          isDisabled:
-                            ef ||
-                            !em ||
-                            (Array.isArray(null == ep ? void 0 : ep.blockers) &&
-                              ep.blockers.length > 0),
-                          onPress: async () => {
-                            if (em)
-                              try {
-                                ev(!0);
-                                let e = null == ep ? void 0 : ep.planId;
-                                (await N.applyImport({
-                                  planId: e,
-                                  file: e ? void 0 : em,
-                                }),
-                                  eu(!1),
-                                  eh(null),
-                                  ex(null),
-                                  await ey(),
-                                  alert("İçe aktarma tamamlandı."));
-                              } catch (e) {
-                                alert(
-                                  e.message || "İçe aktarma tamamlanamadı.",
-                                );
-                              } finally {
-                                ev(!1);
-                              }
-                          },
-                          children: ef ? "Uygulanıyor..." : "Uygula",
-                        }),
-                      ],
-                    }),
-                  ],
-                }),
-              }),
+            ec && s.jsx(ImportDialog, {close:() => eu(false), refresh:ey}),
           ],
         });
       }
@@ -1850,12 +1619,12 @@
                           x.s,
                           {
                             children: [
-                              (0, s.jsx)(g.w, { children: e.name }),
-                              (0, s.jsx)(g.w, {
+                              (0, s.jsx)(g.w, { "data-field": "Ad", children: e.name }),
+                              (0, s.jsx)(g.w, { "data-field": "Açıklama",
                                 children: e.description || "-",
                               }),
-                              (0, s.jsx)(g.w, { children: e.groups.length }),
-                              (0, s.jsx)(g.w, { children: e.users.length }),
+                              (0, s.jsx)(g.w, { "data-field": "Grup sayısı", children: e.groups.length }),
+                              (0, s.jsx)(g.w, { "data-field": "Kullanıcı sayısı", children: e.users.length }),
                             ],
                           },
                           e.dn,
@@ -1981,11 +1750,11 @@
                               x.s,
                               {
                                 children: [
-                                  (0, s.jsx)(g.w, { children: e.name }),
-                                  (0, s.jsx)(g.w, {
+                                  (0, s.jsx)(g.w, { "data-field": "Ad", children: e.name }),
+                                  (0, s.jsx)(g.w, { "data-field": "Açıklama",
                                     children: e.description || "-",
                                   }),
-                                  (0, s.jsx)(g.w, {
+                                  (0, s.jsx)(g.w, { "data-field": "Üye",
                                     children: e.members.length,
                                   }),
                                 ],
@@ -2034,7 +1803,7 @@
                       children: [
                         (0, s.jsxs)(m.X, {
                           children: [
-                            (0, s.jsx)(h.e, { children: "uid" }),
+                            (0, s.jsx)(h.e, { children: "Kullanıcı adı" }),
                             (0, s.jsx)(h.e, { children: "Ad ve soyad" }),
                             (0, s.jsx)(h.e, { children: "E-posta" }),
                             (0, s.jsx)(h.e, { children: "Grup" }),
@@ -2047,12 +1816,12 @@
                               x.s,
                               {
                                 children: [
-                                  (0, s.jsx)(g.w, { children: e.uid }),
-                                  (0, s.jsxs)(g.w, {
+                                  (0, s.jsx)(g.w, { "data-field": "Kullanıcı adı", children: e.uid }),
+                                  (0, s.jsxs)(g.w, { "data-field": "Ad ve soyad",
                                     children: [e.givenName, " ", e.sn],
                                   }),
-                                  (0, s.jsx)(g.w, { children: e.mail || "-" }),
-                                  (0, s.jsx)(g.w, {
+                                  (0, s.jsx)(g.w, { "data-field": "E-posta", children: e.mail || "-" }),
+                                  (0, s.jsx)(g.w, { "data-field": "Grup",
                                     children: directoryGroupNames(e, tree),
                                   }),
                                 ],
@@ -2167,7 +1936,7 @@
                   children: [
                     (0, s.jsxs)(m.X, {
                       children: [
-                        (0, s.jsx)(h.e, { children: "uid" }),
+                        (0, s.jsx)(h.e, { children: "Kullanıcı adı" }),
                         (0, s.jsx)(h.e, { children: "Ad ve soyad" }),
                         (0, s.jsx)(h.e, { children: "E-posta" }),
                         (0, s.jsx)(h.e, { children: "İşlemler" }),
@@ -2179,12 +1948,12 @@
                           x.s,
                           {
                             children: [
-                              (0, s.jsx)(g.w, { children: e.uid }),
-                              (0, s.jsxs)(g.w, {
+                              (0, s.jsx)(g.w, { "data-field": "Kullanıcı adı", children: e.uid }),
+                              (0, s.jsxs)(g.w, { "data-field": "Ad ve soyad",
                                 children: [e.givenName, " ", e.sn],
                               }),
-                              (0, s.jsx)(g.w, { children: e.mail || "-" }),
-                              (0, s.jsx)(g.w, {
+                              (0, s.jsx)(g.w, { "data-field": "E-posta", children: e.mail || "-" }),
+                              (0, s.jsx)(g.w, { "data-field": "İşlemler",
                                 children: (0, s.jsxs)("div", {
                                   className: "flex gap-2",
                                   children: [
@@ -2583,7 +2352,7 @@
                   className: T.closeButton({
                     class: null == f ? void 0 : f.closeButton,
                   }),
-                  "aria-label": "close chip",
+                  "aria-label": "Kaldır",
                   ...(0, d.v6)(O, D),
                 }),
                 getChipProps: () => ({

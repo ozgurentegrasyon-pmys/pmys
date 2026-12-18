@@ -170,10 +170,9 @@ def validate_model(item):
         invalid("Dosya adı bir GGUF dosyasını belirtmeli. Klasör yolu kullanmayın.")
     if not re.fullmatch(r"[a-fA-F0-9]{64}", item["sha256"]):
         invalid("SHA-256 özeti 64 onaltılık karakter içermeli.")
-    if type(item["size"]) is not int or not 0 < item["size"] <= 512 * 1024**3:
-        invalid("Dosya boyutunu bayt cinsinden girin (en fazla 512 GiB).")
-    from .model_runtime import source_url
+    from .model_runtime import artifact, source_url
 
+    artifact({**item, "sha256": item["sha256"].lower()})
     source_url(item["url"])
     if server and not re.fullmatch(
         r"[a-zA-Z0-9][a-zA-Z0-9._-]*(?:/[a-zA-Z0-9][a-zA-Z0-9._-]*)*(?::[a-zA-Z0-9_][a-zA-Z0-9_.-]*)?",
@@ -358,8 +357,11 @@ def recover_on_start():
 
 
 def update(revision, patch, actor):
+    from .system_settings import recover
+
     job = None
     with settings_store.edit_lock():
+        recover()
         last = database.state(OPERATION)
         if last and last.get("stage") == "recovery":
             recover_locked()

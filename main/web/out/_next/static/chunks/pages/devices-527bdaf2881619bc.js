@@ -16,6 +16,7 @@
     6086: (e, a, s) => {
       "use strict";
       const { ControlHeading } = s(81011);
+      const { useRouter } = s(9099);
       (s.r(a), s.d(a, { default: () => m }));
       var l = s(7876),
         i = s(4232),
@@ -52,7 +53,7 @@
         ]);
       var h = s(3395),
         o = s(2022);
-      const agentPackage = "pmys-agent_0.1.3-1_amd64.deb";
+      const agentPackage = "pmys-agent_0.1.3-3_amd64.deb";
       function downloadAgent(className) {
         return (0, l.jsxs)("a", {
           className,
@@ -60,6 +61,25 @@
           download: agentPackage,
           children: [(0, l.jsx)(r.A, { size: 16 }), "Ajanı indir (.deb)"],
         });
+      }
+      function searchable(value) {
+        return String(value || "").toLocaleLowerCase("tr-TR").replace(/ı/g, "i").normalize("NFD").replace(/\p{M}/gu, "");
+      }
+      function deviceRow(device) {
+        const info = device?.inventory || {};
+        if (typeof device?.id !== "string" || !device.id || !Array.isArray(device.modules)) {
+          throw Error("İstemci listesi doğrulanamadı.");
+        }
+        const field = key => typeof info[key] === "string" ? info[key] : "";
+        return {
+          ...device,
+          name: typeof device.name === "string" && device.name || field("hostname") || device.id,
+          inventory: {
+            hostname: field("hostname"),
+            ip_address: field("ip_address"),
+            os_version: field("os_version") || field("platform") || field("os"),
+          },
+        };
       }
       function m() {
         let [e, a] = (0, i.useState)([]),
@@ -69,68 +89,156 @@
           [y, p] = (0, i.useState)(""),
           [k, v] = (0, i.useState)("Kopyala"),
           [b, N] = (0, i.useState)("Anahtarı kopyala");
-        const requestNumber = (0, i.useRef)(0),
-          [updating, setUpdating] = (0, i.useState)(null),
-          [listError, setListError] = (0, i.useState)("");
+        const router = useRouter();
+        const status = new URLSearchParams(router.asPath.split("?")[1]?.split("#")[0] || "").get("durum");
+        const connection = ["cevrimici", "cevrimdisi"].includes(status) ? status : "";
+        function setConnection(value) {
+          const query = { ...router.query };
+          if (value) query.durum = value;
+          else delete query.durum;
+          router.replace({ pathname: router.pathname, query }, undefined, { shallow: true, scroll: false });
+        }
+        const active = i.useRef(null);
+        const changing = i.useRef(false);
+        const creating = i.useRef(false);
+        const [updating, setUpdating] = i.useState(false);
+        const [pending, setPending] = i.useState(false);
+        const [loaded, setLoaded] = i.useState(false);
+        const [listError, setListError] = i.useState("");
+        const [moduleError, setModuleError] = i.useState("");
         async function g() {
-          const number = ++requestNumber.current;
+          active.current?.abort();
+          const controller = new AbortController();
+          const timeout = setTimeout(() => controller.abort(), 30000);
+          active.current = controller;
           try {
-            let [e, s] = await Promise.all([
-              (0, o.FH)("/api/devices"),
-              (0, o.FH)("/api/modules"),
+            const [devices, modules] = await Promise.all([
+              o.FH("/api/devices", { signal: controller.signal }),
+              o.FH("/api/modules", { signal: controller.signal }),
             ]);
-            number === requestNumber.current &&
-              (a(e), n(s.filter((e) => e.installed)), setListError(""));
-          } catch (e) {
-            if (number === requestNumber.current) setListError(e.message);
+            if (active.current !== controller) return;
+            if (!Array.isArray(devices) || !Array.isArray(modules) ||
+                new Set(devices.map(device => device?.id)).size !== devices.length ||
+                modules.some(item => !item?.id || typeof item.title !== "string")) {
+              throw Error("İstemci listesi doğrulanamadı.");
+            }
+            a(devices.map(deviceRow));
+            n(modules.filter(item => item.installed));
+            setListError("");
+            setLoaded(true);
+          } catch (failure) {
+            if (active.current === controller) {
+              setListError(controller.signal.aborted ? "Sunucu zamanında yanıt vermedi." : failure.message);
+            }
+          } finally {
+            clearTimeout(timeout);
+            if (active.current === controller) active.current = null;
           }
         }
-        async function f(e, a, s) {
-          if (updating !== null) return;
-          setUpdating(e.id);
+        async function f(device, module, enabled) {
+          if (changing.current || listError) return;
+          changing.current = true;
+          setUpdating(true);
+          setModuleError("");
+          const modules = enabled
+            ? [...device.modules, module]
+            : device.modules.filter(id => id !== module);
+          try {
+            const result = await o.FH("/api/devices/" + encodeURIComponent(device.id), {
+              method: "PATCH",
+              body: JSON.stringify({ modules, expected_modules: device.modules }),
+            });
+            if (!result?.ok) throw Error("Modül değişikliği doğrulanamadı.");
+            a(devices => devices.map(item => item.id === device.id ? {...item, modules} : item));
+          } catch (failure) {
+            setModuleError(failure.message);
+          } finally {
+            await g();
+            changing.current = false;
+            setUpdating(false);
+          }
+        }
+        i.useEffect(() => {
+          g();
+          const timer = setInterval(() => {
+            if (!active.current && !changing.current && !document.hidden) g();
+          }, 15000);
+          return () => {
+            clearInterval(timer);
+            active.current?.abort();
+            active.current = null;
+          };
+        }, []);
+        async function createKey() {
+          if (creating.current || x) return;
+          creating.current = true;
+          setPending(true);
           p("");
           try {
-            (await (0, o.FH)("/api/devices/".concat(e.id), {
-              method: "PATCH",
-              body: JSON.stringify({
-                modules: s
-                  ? [...e.modules, a]
-                  : e.modules.filter((e) => e !== a),
-              }),
-            }),
-              await g());
-          } catch (e) {
-            p(e.message);
+            const result = await o.FH("/api/enrollment-keys", { method: "POST" });
+            if (typeof result?.key !== "string" || !result.key.trim() ||
+                typeof result.server_url !== "string" || !result.server_url.trim() ||
+                !Number.isFinite(result.expires) || result.expires * 1000 <= Date.now()) {
+              throw Error("Kayıt anahtarı doğrulanamadı.");
+            }
+            v("Kopyala");
+            N("Anahtarı kopyala");
+            j(result);
+          } catch (failure) {
+            p(failure.message);
           } finally {
-            setUpdating(null);
+            creating.current = false;
+            setPending(false);
           }
         }
-        (0, i.useEffect)(() => {
-          g();
-          let e = setInterval(g, 15e3);
-          return () => clearInterval(e);
-        }, []);
-        const fold = value => String(value || "").toLowerCase().replace(/i\u0307/g, "i");
-        const searchTerm = fold(m.trim()),
-          visibleDevices = e.filter((device) =>
-            [device.name, device.inventory.ip_address].some((value) =>
-              fold(value).includes(searchTerm),
-            ),
-          );
+        function closeKey(message = "") {
+          j(null);
+          p(message);
+        }
+        i.useEffect(() => {
+          if (!x) return;
+          const escape = event => {
+            if (event.key === "Escape") closeKey();
+          };
+          const expire = () => {
+            if (Date.now() >= x.expires * 1000) {
+              closeKey("Kayıt anahtarının süresi doldu. Yeni bir anahtar oluşturun.");
+            }
+          };
+          const timer = setTimeout(expire, Math.max(0, Math.ceil(x.expires * 1000 - Date.now())));
+          document.addEventListener("visibilitychange", expire);
+          document.addEventListener("keydown", escape);
+          return () => {
+            clearTimeout(timer);
+            document.removeEventListener("visibilitychange", expire);
+            document.removeEventListener("keydown", escape);
+          };
+        }, [x]);
+        const terms = searchable(m).trim().split(/\s+/).filter(Boolean);
+        const visibleDevices = e.filter(device => {
+          const value = searchable([device.name, device.inventory.hostname, device.inventory.ip_address].join(" "));
+          if (connection && Boolean(device.online) !== (connection === "cevrimici")) return false;
+          return terms.every(term => value.includes(term));
+        });
         const w = x ? [
           "sudo dpkg -i ./" + agentPackage,
           "sudo pmys-agent enroll --server '" + String(x.server_url).replaceAll("'", "'\"'\"'") + "'",
           "sudo systemctl start pmys-agent",
         ].join(" &&\n") : "";
-        async function _(e) {
-          let a =
-            arguments.length > 1 && void 0 !== arguments[1] && arguments[1];
+        async function copy(value, isKey = false) {
+          if (!x || Date.now() >= x.expires * 1000) {
+            closeKey("Kayıt anahtarının süresi doldu. Yeni bir anahtar oluşturun.");
+            return;
+          }
+          const caption = isKey ? N : v;
+          caption(isKey ? "Anahtarı kopyala" : "Kopyala");
+          p("");
           try {
-            (await (async function copyValue(value) {
-              if (window.isSecureContext && navigator.clipboard?.writeText)
-                return navigator.clipboard.writeText(value);
-              const field = document.createElement("textarea"),
-                previous = document.activeElement;
+            if (window.isSecureContext && navigator.clipboard?.writeText) {
+              await navigator.clipboard.writeText(value);
+            } else {
+              const field = document.createElement("textarea");
+              const previous = document.activeElement;
               field.value = value;
               field.readOnly = true;
               field.style.position = "fixed";
@@ -143,9 +251,9 @@
                 field.remove();
                 previous?.focus();
               }
-            })(e),
-              a ? N("Kopyalandı") : v("Kopyalandı"));
-          } catch (e) {
+            }
+            caption("Kopyalandı");
+          } catch {
             p("Tarayıcı panoya erişemedi. Metni seçip kopyalayın.");
           }
         }
@@ -168,21 +276,17 @@
                   className: "pm-page-actions",
                   children: [
                     !x && downloadAgent("button secondary"),
-                    (0, l.jsxs)("button", {
+                    !x && (0, l.jsxs)("button", {
                       className: "button primary",
-                      onClick: () =>
-                        (0, o.FH)("/api/enrollment-keys", { method: "POST" })
-                          .then((e) => {
-                            (j(e), v("Kopyala"), N("Anahtarı kopyala"));
-                          })
-                          .catch((e) => p(e.message)),
-                      children: [(0, l.jsx)(t, { size: 17 }), "İstemci ekle"],
+                      onClick: createKey,
+                      disabled: pending,
+                      children: [(0, l.jsx)(t, { size: 17 }), pending ? "Anahtar oluşturuluyor…" : "İstemci ekle"],
                     }),
                   ],
                 }),
               ],
             }),
-            (y || listError) && (0, l.jsx)("div", { className: "error-box", children: y || listError }),
+            y && l.jsx("div", { className: "error-box", role: "alert", children: y }),
             x &&
               (0, l.jsxs)("section", {
                 className: "panel enrollment-panel",
@@ -193,7 +297,7 @@
                       (0, l.jsx)("h2", { children: "İstemci kaydı" }),
                       (0, l.jsx)("button", {
                         className: "text-button",
-                        onClick: () => j(null),
+                        onClick: () => closeKey(),
                         children: "Kapat",
                       }),
                     ],
@@ -217,10 +321,11 @@
                   }),
                   (0, l.jsxs)("div", {
                     className: "command-box",
+                    style: { flexWrap: "wrap", gap: 12 },
                     children: [
-                      (0, l.jsx)("code", { style: { whiteSpace: "pre-wrap", minWidth: 0 }, children: w }),
+                      (0, l.jsx)("code", { style: { whiteSpace: "pre-wrap", minWidth: 0, flex: "1 1 20rem" }, children: w }),
                       (0, l.jsxs)("button", {
-                        onClick: () => void _(w),
+                        onClick: () => void copy(w),
                         children: [(0, l.jsx)(c, { size: 15 }), k],
                       }),
                     ],
@@ -236,10 +341,12 @@
                   }),
                   (0, l.jsxs)("div", {
                     className: "command-box",
+                    style: { flexWrap: "wrap", gap: 12 },
                     children: [
                       (0, l.jsx)("input", {
                         id: "enrollment-key",
                         className: "enrollment-key",
+                        style: { flex: "1 1 25rem" },
                         value: x.key,
                         readOnly: !0,
                         autoComplete: "off",
@@ -247,7 +354,7 @@
                         onFocus: (e) => e.currentTarget.select(),
                       }),
                       (0, l.jsxs)("button", {
-                        onClick: () => void _(x.key, !0),
+                        onClick: () => void copy(x.key, !0),
                         children: [(0, l.jsx)(c, { size: 15 }), b],
                       }),
                     ],
@@ -262,11 +369,24 @@
                   }),
                 ],
               }),
-            (0, l.jsxs)("div", {
+            moduleError && l.jsx("div", { className: "error-box", role: "alert", children: moduleError }),
+            listError && l.jsxs("div", {
+              role: "alert",
+              className: "error-box",
+              children: [listError, " ", l.jsx("button", {
+                type: "button", className: "text-button", onClick: g, children: "Yeniden dene",
+              })],
+            }),
+            !loaded && !listError && l.jsx("p", {
+              className: "empty-state compact", role: "status", children: "İstemciler yükleniyor…",
+            }),
+            loaded && (0, l.jsxs)("div", {
               className: "table-toolbar",
+              style: { flexWrap: "wrap", gap: 12 },
               children: [
                 (0, l.jsxs)("div", {
                   className: "search-field",
+                  style: { minWidth: "min(100%, 15rem)" },
                   children: [
                     (0, l.jsx)(d, { size: 17 }),
                     (0, l.jsx)("input", {
@@ -278,13 +398,19 @@
                     }),
                   ],
                 }),
+                l.jsxs("select", { "aria-label": "Bağlantı durumu", value: connection, onChange: event => setConnection(event.target.value), children: [
+                  l.jsx("option", { value: "", children: "Tüm istemciler" }),
+                  l.jsx("option", { value: "cevrimici", children: "Çevrimiçi" }),
+                  l.jsx("option", { value: "cevrimdisi", children: "Çevrimdışı" }),
+                ] }),
                 (0, l.jsxs)("span", {
                   className: "subtle",
+                  role: "status",
                   children: [visibleDevices.length, " istemci"],
                 }),
               ],
             }),
-            (0, l.jsx)("section", {
+            loaded && (0, l.jsx)("section", {
               className: "panel table-panel",
               children: visibleDevices.length
                 ? (0, l.jsx)("div", {
@@ -343,8 +469,7 @@
                                       }),
                                       (0, l.jsx)("small", {
                                         children:
-                                          e.inventory.os_version ||
-                                          e.inventory.platform,
+                                          e.inventory.os_version,
                                       }),
                                     ],
                                   }),
@@ -370,14 +495,17 @@
                                     "data-label": "Etkin mod\xfcller",
                                     children: (0, l.jsx)("div", {
                                       className: "device-module-list",
-                                      children: s.map((a) =>
+                                      role: "group",
+                                      "aria-label": e.name + " için etkin modüller",
+                                      children: s.length ? s.map((a) =>
                                         (0, l.jsxs)(
                                           "label",
                                           {
+                                            "data-pm-module": a.id,
                                             children: [
                                               (0, l.jsx)("input", {
                                                 type: "checkbox",
-                                                disabled: updating !== null,
+                                                disabled: updating || Boolean(listError),
                                                 checked: e.modules.includes(
                                                   a.id,
                                                 ),
@@ -393,7 +521,7 @@
                                           },
                                           a.id,
                                         ),
-                                      ),
+                                      ) : "Kurulu modül yok",
                                     }),
                                   }),
                                   (0, l.jsx)("td", {
@@ -421,7 +549,7 @@
                       }),
                       (0, l.jsx)("p", {
                         children: e.length
-                          ? "Başka bir cihaz adı veya IP adresi deneyin."
+                          ? "Aramayı veya bağlantı filtresini değiştirin."
                           : "Cihazı kaydetmek için “İstemci ekle” düğmesini kullanın.",
                       }),
                     ],

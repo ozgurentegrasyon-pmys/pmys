@@ -46,6 +46,7 @@
       });
       const eventNames = {
         register: "İstemci kaydedildi",
+        registered: "İstemci kaydedildi",
         login: "Oturum bilgileri güncellendi",
         logout: "Oturum kapatıldı",
         connected: "Bağlantı kuruldu",
@@ -229,7 +230,7 @@
                 "ul",
                 { className: "pcy-event-list" },
                 records.map((record) => {
-                  const time = new Date(record.timestamp);
+                  const time = new Date(record.timestamp || NaN);
                   return h(
                     "li",
                     { key: record.id },
@@ -358,17 +359,21 @@
               request("/api/devices", options),
             ]);
             if (controller.signal.aborted) return;
-            const success = totals.status === "fulfilled";
+            const success = totals.status === "fulfilled" &&
+              ["users", "active_users", "policies"].every(key => Number.isSafeInteger(totals.value?.[key]) && totals.value[key] >= 0) &&
+              totals.value.active_users <= totals.value.users;
             const eventRows =
               events.status === "fulfilled"
                 ? Array.isArray(events.value)
                   ? events.value
-                  : events.value.results
+                  : events.value?.results
                 : null;
-            const devices = inventory.status === "fulfilled" && Array.isArray(inventory.value) ? inventory.value : null;
+            const devices = inventory.status === "fulfilled" && Array.isArray(inventory.value) &&
+              inventory.value.every(device => device && typeof device.online === "boolean") ? inventory.value : null;
             setSummary({...success ? totals.value : {}, clients:devices?.length, active_clients:devices?.filter(row=>row.online).length});
-            if (Array.isArray(eventRows)) setRecords(eventRows.slice(0, 5));
-            setErrors({ summary: !success || !devices, events: !Array.isArray(eventRows) });
+            const validEvents = Array.isArray(eventRows) && eventRows.every(row => row && typeof row.action === "string");
+            setRecords(validEvents ? eventRows.slice(0, 5) : null);
+            setErrors({ summary: !success || !devices, events: !validEvents });
             setBusy(false);
             pending = false;
           }

@@ -40,128 +40,240 @@
         h = a(7153),
         p = a(6493),
         f = a(588);
+      function analysisResult(key, data) {
+        const invalid = { error: "Analiz yanıtı eksik veya geçersiz. Yeniden deneyin." };
+        const string = value => typeof value === "string";
+        const text = value => string(value) && value.trim().length > 0;
+        const list = (rows, valid) => Array.isArray(rows) && rows.every(valid);
+        const fields = (row, ...names) => names.every(name => string(row?.[name]));
+        if (text(data?.error)) return { error: data.error };
+        if (!data || typeof data !== "object" || data.message != null && !string(data.message)) return invalid;
+        let valid = false;
+        switch (key) {
+          case "generate_self_report":
+            valid = Number.isFinite(data.overall_health_score) && text(data.visual_report_markdown) &&
+              fields(data, "report_title", "summary") &&
+              list(data.decisions, row => fields(row, "priority", "issue", "decision"));
+            break;
+          case "optimize_policy":
+            valid = Number.isFinite(data.guvenlik_skoru) && list(data.zayifliklar, string) && list(data.oneriler, string);
+            break;
+          case "prioritize_patches":
+            valid = list(data.acil_yamalar, row => fields(row, "paket_adi", "neden_acil")) &&
+              list(data.bekleyebilir_yamalar, row => fields(row, "paket_adi", "neden_bekleyebilir"));
+            break;
+          case "maintenance_planner":
+            valid = list(data.trends, row => text(row?.hour) && (row.load === null || Number.isFinite(row.load))) &&
+              (data.suggestion == null || fields(data.suggestion, "best_window", "risk_level", "reasoning", "suggested_start_time"));
+            break;
+          case "analyze_behavior":
+            valid = data.valid_sample_count === 0 ? text(data.message) :
+              data.valid_sample_count > 0 && string(data.username) && Number.isFinite(data.genel_verimlilik) &&
+              [data.mesai_saatleri, data.mola_saatleri, data.pasif_saatler].every(rows => list(rows, string));
+            break;
+          case "analyze_app_usage":
+            valid = data.toplam_uygulama === 0 ? text(data.message) :
+              data.toplam_uygulama > 0 && Number.isFinite(data.bulunan_silinebilir_uygulama) &&
+              Number.isFinite(data.tasarruf_edilecek_alan_kb) && list(data.silinebilir_uygulamalar, row =>
+                fields(row, "package_name", "risk_seviyesi") && Number.isFinite(row.total_size_kb) &&
+                Number.isFinite(row.silinebilir_olasiligi));
+            break;
+        }
+        return valid ? data : invalid;
+      }
+      function reportText(text) {
+        return text.split(/\r?\n/).map((line, index) => {
+          const heading = line.match(/^#{1,6}\s+(.+)$/);
+          const content = (heading ? heading[1] : line).replace(/^\s*[-*]\s+/, "• ");
+          const parts = content.split(/(\*\*[^*]+\*\*)/g).map((part, i) =>
+            part.startsWith("**") && part.endsWith("**") && part.length > 4
+              ? l.jsx("strong", {children:part.slice(2, -2)}, i) : part);
+          return l.jsx(heading ? "h4" : "div", {
+            className: heading ? "font-bold mb-2" : "break-words", children: parts,
+          }, index);
+        });
+      }
       function j() {
-        var e, s, a, j, g, b, N, v, y;
-        let [k, w] = (0, r.useState)(!1),
-          [_, A] = (0, r.useState)([]),
-          [B, R] = (0, r.useState)(""),
-          [U, T] = (0, r.useState)(""),
-          [C, D] = (0, r.useState)(null),
-          [L, Y] = (0, r.useState)(null),
-          [O, K] = (0, r.useState)(""),
-          [I, H] = (0, r.useState)(null),
-          [V, W] = (0, r.useState)(null),
-          [G, F] = (0, r.useState)(null),
-          [X, q] = (0, r.useState)(null),
-          J = async () => {
-            if (!O) return void alert("Önce bir istemci seçin.");
-            w(!0);
-            try {
-              let e = await h.A.post(
-                "".concat(f.tE, "/client/ai/analyze_behavior/"),
-                { client_uuid: O },
-              );
-              q(e.data);
-            } catch (e) {
-              (console.error(e),
-                e.response && e.response.data && e.response.data.error
-                  ? q({ error: e.response.data.error })
-                  : q({
-                      error:
-                        "Analiz tamamlanamadı. İstemcinin veri gönderip göndermediğini kontrol edin.",
-                    }));
-            } finally {
-              w(!1);
+        var e, s, a, b, N, v, y;
+        const [clients, setClients] = r.useState([]);
+        const [clientUuid, setClientUuid] = r.useState("");
+        const [clientError, setClientError] = r.useState("");
+        const [clientLoading, setClientLoading] = r.useState(true);
+        const [clientAttempt, setClientAttempt] = r.useState(0);
+        const [config, setConfig] = r.useState("");
+        const [patches, setPatches] = r.useState("");
+        const [patchGroup, setPatchGroup] = r.useState(0);
+        const patchItems = r.useMemo(() => {
+          const names = patches.split(/[,;\n]+/).map(name => name.trim()).filter(Boolean);
+          return Array.from(new Set(names));
+        }, [patches]);
+        const groupSize = 20;
+        const groupCount = Math.ceil(patchItems.length / groupSize);
+        const groupStart = groupSize * patchGroup;
+        const selectedPatches = patchItems.slice(groupStart, groupStart + groupSize);
+        const groupKey = index => "prioritize_patches/" + index;
+        const [results, setResults] = r.useState({});
+        const [busy, setBusy] = r.useState("");
+        const active = r.useRef(null);
+        const client = clients.find(item => item.uuid === clientUuid);
+        const {
+          generate_self_report: I, optimize_policy: C,
+          analyze_app_usage: V,
+          maintenance_planner: G, analyze_behavior: X,
+        } = results;
+        const patchResult = results[groupKey(patchGroup)];
+
+        function editPatches(text) {
+          if (active.current?.key === "prioritize_patches") cancelRequest();
+          setResults(current => Object.fromEntries(
+            Object.entries(current).filter(([key]) => !key.startsWith("prioritize_patches/")),
+          ));
+          setPatchGroup(0);
+          setPatches(text);
+        }
+
+        function patchGroupResults(title, rows, reasonKey, style) {
+          return l.jsxs("section", {
+            className: "space-y-2 p-3 rounded-lg " + style,
+            children: [
+              l.jsx("h4", { className: "font-bold text-sm", children: title + " (" + rows.length + ")" }),
+              rows.length > 0 && l.jsx("p", { className: "text-sm", children: rows[0][reasonKey] }),
+              l.jsx("ul", {
+                className: "text-sm space-y-1",
+                style: {overflowWrap: "anywhere"},
+                children: rows.map(row => l.jsx("li", {children: row.paket_adi}, row.paket_adi)),
+              }),
+            ],
+          });
+        }
+
+        function patchNavigation() {
+          if (groupCount <= 1) return null;
+          const locked = busy === "prioritize_patches";
+          return l.jsxs("div", {
+            className: "flex flex-wrap gap-2 items-center",
+            children: [
+              l.jsx(d.T, {
+                className: "pm-button", size: "sm", isDisabled: locked || patchGroup === 0,
+                onPress: () => setPatchGroup(index => index - 1), children: "Önceki grup",
+              }),
+              l.jsxs("label", {
+                className: "ai-client-picker",
+                children: [
+                  l.jsx("span", {children: "Yama grubu"}),
+                  l.jsx("select", {
+                    value: patchGroup, disabled: locked,
+                    onChange: event => setPatchGroup(Number(event.target.value)),
+                    children: Array.from({length: groupCount}, (_, index) => {
+                      const start = index * groupSize;
+                      const end = Math.min(start + groupSize, patchItems.length);
+                      const report = results[groupKey(index)];
+                      const status = report && !report.error ? " · incelendi" : "";
+                      return l.jsx("option", {
+                        value: index, children: (start + 1) + "–" + end + " / " + patchItems.length + status,
+                      }, index);
+                    }),
+                  }),
+                ],
+              }),
+              l.jsx(d.T, {
+                className: "pm-button", size: "sm", isDisabled: locked || patchGroup >= groupCount - 1,
+                onPress: () => setPatchGroup(index => index + 1), children: "Sonraki grup",
+              }),
+            ],
+          });
+        }
+
+        function resetOperation(key) {
+          if (active.current?.key === key) cancelRequest();
+          setResults(current => ({ ...current, [key]: null }));
+        }
+
+        function cancelRequest() {
+          active.current?.controller.abort();
+          active.current = null;
+          setBusy("");
+        }
+
+        function selectClient(uuid) {
+          const next = clients.find(item => item.uuid === uuid);
+          cancelRequest();
+          setResults({});
+          setClientUuid(uuid);
+          setConfig(next?.config_content || "");
+          setPatchGroup(0);
+          setPatches(next?.pending_patches || "");
+        }
+
+        function notice(message, error = false) {
+          return l.jsx("p", {
+            role: error ? "alert" : "status",
+            className: error ? "p-3 text-danger text-sm" : "p-3 text-default-600 text-sm",
+            children: message,
+          });
+        }
+
+        function messageFor(error) {
+          const data = error.response?.data;
+          const message = data?.error || data?.detail;
+          if (typeof message === "string" && message.trim()) return message;
+          return error.code === "ECONNABORTED"
+            ? "Yanıt süresi doldu. Lütfen yeniden deneyin."
+            : "Analiz tamamlanamadı. Bağlantıyı kontrol edip yeniden deneyin.";
+        }
+
+        async function analyze(key, body = { client_uuid: clientUuid }, resultKey = key) {
+          if (active.current) return;
+          const controller = new AbortController();
+          active.current = { key, controller };
+          setBusy(key);
+          setResults(current => ({ ...current, [resultKey]: null }));
+          try {
+            const response = await h.A.post(f.tE + "/client/ai/" + key + "/", body, {
+              timeout: 430000, signal: controller.signal,
+            });
+            if (!controller.signal.aborted) {
+              setResults(current => ({ ...current, [resultKey]: analysisResult(key, response.data) }));
             }
-          },
-          Q = async () => {
-            if (!O) return void alert("Önce bir istemci seçin.");
-            w(!0);
-            try {
-              let e = await h.A.post(
-                "".concat(f.tE, "/client/ai/maintenance_planner/"),
-                { client_uuid: O },
-              );
-              F(e.data);
-            } catch (e) {
-              (console.error(e), alert("Bakım planı oluşturulamadı."));
-            } finally {
-              w(!1);
+          } catch (error) {
+            if (!controller.signal.aborted) {
+              setResults(current => ({ ...current, [resultKey]: { error: messageFor(error) } }));
             }
-          };
-        (0, r.useEffect)(() => {
-          h.A.get("".concat(f.tE, "/client/ai/audits/"))
-            .then((e) => A((0, f.ij)(e.data)))
-            .catch((e) =>
-              console.error("Ajan g\xfcvenlik verileri \xe7ekilemedi:", e),
-            );
-        }, []);
-        let ee = async () => {
-            w(!0);
-            try {
-              let e = await h.A.post(
-                "".concat(f.tE, "/client/ai/optimize_policy/"),
-                { config_content: B },
-              );
-              D(e.data);
-            } catch (e) {
-              console.error(e);
-            } finally {
-              w(!1);
+          } finally {
+            if (active.current?.controller === controller) {
+              active.current = null;
+              setBusy("");
             }
-          },
-          es = async () => {
-            w(!0);
-            try {
-              let e = await h.A.post(
-                "".concat(f.tE, "/client/ai/prioritize_patches/"),
-                { system_info: "Pardus", cve_list: U },
-              );
-              Y(e.data);
-            } catch (e) {
-              console.error(e);
-            } finally {
-              w(!1);
-            }
-          },
-          ea = async () => {
-            if (!O)
-              return void alert("Sistem raporunu göndermiş bir istemci seçin.");
-            w(!0);
-            try {
-              let e = await h.A.post(
-                "".concat(f.tE, "/client/ai/analyze_app_usage/"),
-                { client_uuid: O },
-              );
-              W(e.data);
-            } catch (e) {
-              (console.error(e),
-                e.response && e.response.data && e.response.data.error
-                  ? W({ error: e.response.data.error })
-                  : W({
-                      error:
-                        "Rapor alınamadı. Ajan henüz veri göndermemiş olabilir.",
-                    }));
-            } finally {
-              w(!1);
-            }
-          },
-          el = async () => {
-            if (!O) return void alert("Önce bir istemci seçin.");
-            w(!0);
-            try {
-              let e = await h.A.post(
-                "".concat(f.tE, "/client/ai/generate_self_report/"),
-                { client_uuid: O },
-              );
-              H(e.data);
-            } catch (e) {
-              console.error(e);
-            } finally {
-              w(!1);
-            }
-          };
+          }
+        }
+
+        r.useEffect(() => {
+          const controller = new AbortController();
+          setClientLoading(true);
+          setClientError("");
+          h.A.get(f.tE + "/client/ai/audits/", { signal: controller.signal, timeout: 30000 })
+            .then(response => {
+              if (controller.signal.aborted) return;
+              const items = f.ij(response.data);
+              if (!Array.isArray(items) || items.some(row => typeof row?.uuid !== "string" || !row.uuid.trim() ||
+                  [row.hostname, row.config_content, row.pending_patches].some(value => value != null && typeof value !== "string")))
+                throw Error();
+              setClients(items.slice().sort((a,b) => String(a.hostname || a.uuid).localeCompare(
+                String(b.hostname || b.uuid), "tr", { numeric: true },
+              )));
+            })
+            .catch(() => {
+              if (!controller.signal.aborted) setClientError("İstemci listesi alınamadı.");
+            })
+            .finally(() => {
+              if (!controller.signal.aborted) setClientLoading(false);
+            });
+          return () => controller.abort();
+        }, [clientAttempt]);
+        r.useEffect(() => () => active.current?.controller.abort(), []);
+
         return (0, l.jsx)(p.A, {
+          clientUuid,
           children: (0, l.jsxs)("div", {
             className: "w-full",
             children: [
@@ -186,21 +298,38 @@
                       children: [
                         (0, l.jsx)("span", { children: "İstemci" }),
                         (0, l.jsxs)("select", {
-                          value: O || "",
-                          onChange: event => {
-                            const uuid = event.target.value;
-                            const client = _.find(item => item.uuid === uuid);
-                            K(uuid);
-                            R(client ? client.config_content || "Bu istemci için yapılandırma kaydı yok." : "");
-                            T(client ? client.pending_patches || "Bu istemci için yama kaydı yok." : "");
-                          },
+                          value: clientUuid,
+                          disabled: clientLoading || !clients.length,
+                          "aria-busy": clientLoading,
+                          onChange: event => selectClient(event.target.value),
                           children: [
-                            (0, l.jsx)("option", { value: "", children: "İstemci seçin" }),
-                            _.map(client => (0, l.jsx)("option", {value:client.uuid, children:client.hostname || client.uuid}, client.uuid))
+                            (0, l.jsx)("option", { value: "", children: clientLoading
+                              ? "İstemciler yükleniyor…"
+                              : clientError ? "Liste alınamadı" : clients.length ? "İstemci seçin" : "Kayıtlı istemci yok" }),
+                            clients.map(client => (0, l.jsx)("option", {value:client.uuid, children:client.hostname || client.uuid}, client.uuid))
                           ]
                         })
                       ]
                     }),
+                  }),
+                ],
+              }),
+              busy && l.jsxs("div", {
+                className: "ai-client-retry",
+                children: [
+                  l.jsx("span", { role: "status", children: "Analiz sürüyor…" }),
+                  l.jsx("button", { type: "button", className: "pm-button", onClick: cancelRequest, children: "İptal" }),
+                ],
+              }),
+              !clientLoading && !clients.length && l.jsxs("div", {
+                className: "ai-client-retry",
+                role: clientError ? "alert" : "status",
+                children: [
+                  clientError || "Analiz için henüz bir istemci bağlanmadı.",
+                  l.jsx("button", {
+                    className: "pm-button", type: "button",
+                    onClick: () => setClientAttempt(count => count + 1),
+                    children: clientError ? "Yeniden dene" : "Yenile",
                   }),
                 ],
               }),
@@ -251,16 +380,18 @@
                                     className: "pm-button",
                                     "data-tone": "primary",
                                     color: "primary",
-                                    isLoading: k,
+                                    isLoading: busy === "generate_self_report",
+                                    isDisabled: Boolean(busy) || !clientUuid,
                                     size: "lg",
                                     variant: "shadow",
-                                    onPress: el,
+                                    onPress: () => analyze("generate_self_report"),
                                     children: "Rapor oluştur",
                                   }),
                                 ],
                               }),
                             }),
-                            I &&
+                            I?.error && notice(I.error, true),
+                            I && !I.error &&
                               (0, l.jsxs)("div", {
                                 className:
                                   "grid grid-cols-1 md:grid-cols-3 gap-4",
@@ -302,8 +433,8 @@
                                               (0, l.jsx)("div", {
                                                 className: "space-y-2",
                                                 children:
-                                                  null == (e = I.decisions)
-                                                    ? void 0
+                                                  !(e = I.decisions)?.length
+                                                    ? l.jsx("p", {className:"text-sm", children:"Raporda ayrıca bir işlem önerilmedi."})
                                                     : e.map((e, s) =>
                                                         (0, l.jsxs)(
                                                           "div",
@@ -359,7 +490,7 @@
                                           (0, l.jsx)("div", {
                                             className:
                                               "bg-default-50 p-4 rounded-2xl whitespace-pre-wrap font-sans text-sm leading-relaxed",
-                                            children: I.visual_report_markdown,
+                                            children: reportText(I.visual_report_markdown),
                                           }),
                                           (0, l.jsxs)("div", {
                                             className:
@@ -409,15 +540,20 @@
                                     },
                                     label: "İstemciden alınan yapılandırma",
                                     minRows: 25,
-                                    value: B,
-                                    onChange: (e) => R(e.target.value),
+                                    placeholder: "Yapılandırma kaydı yok. İncelemek istediğiniz ayarları girebilirsiniz.",
+                                    value: config,
+                                    onChange: event => {
+                                      resetOperation("optimize_policy");
+                                      setConfig(event.target.value);
+                                    },
                                   }),
                                   (0, l.jsx)(d.T, {
                                     className: "pm-button",
                                     "data-tone": "secondary",
                                     color: "secondary",
-                                    isLoading: k,
-                                    onPress: ee,
+                                    isLoading: busy === "optimize_policy",
+                                    isDisabled: Boolean(busy) || !config.trim(),
+                                    onPress: () => analyze("optimize_policy", { config_content: config }),
                                     children: "Yapılandırmayı incele",
                                   }),
                                 ],
@@ -428,7 +564,7 @@
                                 "pm-card w-full lg:w-[30%] bg-default-50",
                               children: (0, l.jsx)(c.U, {
                                 className: "h-full flex flex-col",
-                                children: C
+                                children: C?.error ? notice(C.error, true) : C
                                   ? (0, l.jsxs)("div", {
                                       className: "space-y-3",
                                       children: [
@@ -463,8 +599,8 @@
                                               className:
                                                 "list-disc ml-5 text-sm",
                                               children:
-                                                null == (s = C.zayifliklar)
-                                                  ? void 0
+                                                !(s = C.zayifliklar)?.length
+                                                  ? l.jsx("li", {children:"İncelenen ayarlarda zayıflık bildirilmedi."})
                                                   : s.map((e, s) =>
                                                       (0, l.jsx)(
                                                         "li",
@@ -487,8 +623,8 @@
                                               className:
                                                 "list-disc ml-5 text-sm",
                                               children:
-                                                null == (a = C.oneriler)
-                                                  ? void 0
+                                                !(a = C.oneriler)?.length
+                                                  ? l.jsx("li", {children:"Ek bir değişiklik önerilmedi."})
                                                   : a.map((e, s) =>
                                                       (0, l.jsx)(
                                                         "li",
@@ -522,7 +658,7 @@
                             "flex flex-col lg:flex-row gap-6 mt-2 w-full items-stretch",
                           children: [
                             (0, l.jsx)(n.Z, {
-                              className: "pm-card w-full lg:w-[70%]",
+                              className: "pm-card w-full lg:w-[70%] min-w-0",
                               children: (0, l.jsxs)(c.U, {
                                 className: "gap-4",
                                 children: [
@@ -531,20 +667,28 @@
                                       base: "w-full",
                                       inputWrapper: "h-auto w-full",
                                       input:
-                                        "min-h-[500px] !h-full font-mono text-sm w-full",
+                                        "font-mono text-sm w-full",
                                     },
                                     label:
                                       "İstemcinin bildirdiği CVE kayıtları ve yamalar",
-                                    minRows: 25,
-                                    value: U,
-                                    onChange: (e) => T(e.target.value),
+                                    minRows: 10,
+                                    maxRows: 17,
+                                    placeholder: client?.audit_available ? "Bekleyen yama bulunmuyor." : "Yama kaydı yok. Paket veya CVE girebilirsiniz.",
+                                    value: patches,
+                                    onChange: event => editPatches(event.target.value),
                                   }),
+                                  patchNavigation(),
                                   (0, l.jsx)(d.T, {
                                     className: "pm-button",
                                     "data-tone": "warning",
                                     color: "warning",
-                                    isLoading: k,
-                                    onPress: es,
+                                    isLoading: busy === "prioritize_patches",
+                                    isDisabled: Boolean(busy) || !selectedPatches.length,
+                                    onPress: () => analyze(
+                                      "prioritize_patches",
+                                      { system_info: "Pardus", cve_list: selectedPatches.join(", ") },
+                                      groupKey(patchGroup),
+                                    ),
                                     children: "Önceliğe göre sırala",
                                   }),
                                 ],
@@ -552,92 +696,20 @@
                             }),
                             (0, l.jsx)(n.Z, {
                               className:
-                                "pm-card w-full lg:w-[30%] bg-default-50",
+                                "pm-card w-full lg:w-[30%] min-w-0 bg-default-50",
                               children: (0, l.jsx)(c.U, {
                                 className: "h-full flex flex-col",
-                                children: L
-                                  ? (0, l.jsxs)("div", {
-                                      className: "space-y-3",
-                                      children: [
-                                        (0, l.jsxs)("div", {
-                                          className:
-                                            "p-3 bg-danger-50 rounded-lg",
-                                          children: [
-                                            (0, l.jsx)("span", {
-                                              className:
-                                                "font-bold text-danger text-sm mb-2 block",
-                                              children: "Öncelikli yamalar",
-                                            }),
-                                            null == (j = L.acil_yamalar)
-                                              ? void 0
-                                              : j.map((e, s) =>
-                                                  (0, l.jsxs)(
-                                                    "div",
-                                                    {
-                                                      className:
-                                                        "text-sm mt-2 border-b border-danger-200 pb-1 last:border-0",
-                                                      children: [
-                                                        (0, l.jsx)(x.R, {
-                                                          className: "mr-2",
-                                                          color: "danger",
-                                                          size: "sm",
-                                                          children:
-                                                            e.paket_adi ||
-                                                            e.cve_kodu,
-                                                        }),
-                                                        " ",
-                                                        e.neden_acil,
-                                                      ],
-                                                    },
-                                                    s,
-                                                  ),
-                                                ),
-                                          ],
-                                        }),
-                                        (0, l.jsxs)("div", {
-                                          className:
-                                            "p-3 bg-warning-50 rounded-lg",
-                                          children: [
-                                            (0, l.jsx)("span", {
-                                              className:
-                                                "font-bold text-warning-600 text-sm mb-2 block",
-                                              children:
-                                                "Ertelenebilecek yamalar",
-                                            }),
-                                            null == (g = L.bekleyebilir_yamalar)
-                                              ? void 0
-                                              : g.map((e, s) =>
-                                                  (0, l.jsxs)(
-                                                    "div",
-                                                    {
-                                                      className:
-                                                        "text-sm mt-2 border-b border-warning-200 pb-1 last:border-0",
-                                                      children: [
-                                                        (0, l.jsx)(x.R, {
-                                                          className: "mr-2",
-                                                          color: "warning",
-                                                          size: "sm",
-                                                          variant: "flat",
-                                                          children:
-                                                            e.paket_adi ||
-                                                            e.cve_kodu,
-                                                        }),
-                                                        " ",
-                                                        e.neden_bekleyebilir,
-                                                      ],
-                                                    },
-                                                    s,
-                                                  ),
-                                                ),
-                                          ],
-                                        }),
-                                      ],
-                                    })
-                                  : (0, l.jsx)("div", {
-                                      className:
-                                        "flex flex-grow justify-center items-center h-full min-h-[150px] text-default-400",
-                                      children: "İnceleme sonucu burada görünecek.",
-                                    }),
+                                children: patchResult?.error
+                                  ? notice(patchResult.error, true)
+                                  : patchResult
+                                    ? l.jsxs("div", {
+                                        className: "space-y-3",
+                                        children: [
+                                          patchGroupResults("Öncelikli yamalar", patchResult.acil_yamalar, "neden_acil", "bg-danger-50"),
+                                          patchGroupResults("Ertelenebilecek yamalar", patchResult.bekleyebilir_yamalar, "neden_bekleyebilir", "bg-warning-50"),
+                                        ],
+                                      })
+                                    : notice(groupCount > 1 ? "Bu grup henüz incelenmedi." : "İnceleme sonucu burada görünecek."),
                               }),
                             }),
                           ],
@@ -677,15 +749,16 @@
                                       className: "pm-button",
                                       "data-tone": "danger",
                                       color: "danger",
-                                      isLoading: k,
+                                      isLoading: busy === "analyze_app_usage",
+                                      isDisabled: Boolean(busy) || !clientUuid,
                                       variant: "shadow",
-                                      onPress: ea,
+                                      onPress: () => analyze("analyze_app_usage"),
                                       children: "Analizi başlat",
                                     }),
                                   ],
                                 }),
-                                V &&
-                                  !V.error &&
+                                V?.message && !V.error && notice(V.message),
+                                V && !V.error && V.toplam_uygulama > 0 &&
                                   (0, l.jsxs)("div", {
                                     className:
                                       "mt-4 p-4 border rounded-xl border-default-200",
@@ -860,21 +933,24 @@
                                     className: "pm-button",
                                     "data-tone": "secondary",
                                     color: "secondary",
-                                    isLoading: k,
+                                    isLoading: busy === "maintenance_planner",
+                                    isDisabled: Boolean(busy) || !clientUuid,
                                     size: "lg",
                                     variant: "shadow",
-                                    onPress: Q,
+                                    onPress: () => analyze("maintenance_planner"),
                                     children: "Planla",
                                   }),
                                 ],
                               }),
                             }),
-                            G &&
+                            G?.error && notice(G.error, true),
+                            G?.message && notice(G.message),
+                            G && !G.error &&
                               (0, l.jsxs)("div", {
                                 className:
                                   "grid grid-cols-1 md:grid-cols-3 gap-4",
                                 children: [
-                                  (0, l.jsx)(n.Z, {
+                                  G.suggestion && (0, l.jsx)(n.Z, {
                                     className:
                                       "pm-card md:col-span-1 border-l-4 border-secondary",
                                     children: (0, l.jsxs)(c.U, {
@@ -932,7 +1008,7 @@
                                               className:
                                                 "text-sm font-bold mb-1",
                                               children:
-                                                "Model değerlendirmesi:",
+                                                "Değerlendirme",
                                             }),
                                             (0, l.jsx)("p", {
                                               className:
@@ -945,7 +1021,7 @@
                                     }),
                                   }),
                                   (0, l.jsx)(n.Z, {
-                                    className: "pm-card md:col-span-2",
+                                    className: G.suggestion ? "pm-card md:col-span-2" : "pm-card md:col-span-3",
                                     children: (0, l.jsxs)(c.U, {
                                       className: "p-6",
                                       children: [
@@ -958,20 +1034,20 @@
                                               className:
                                                 "text-xs font-normal text-default-400",
                                               children:
-                                                "Son 7 günde ortalama işlemci kullanımı",
+                                                "Ortalama işlemci kullanımı · Ölçüm yoksa —",
                                             }),
                                           ],
                                         }),
                                         (0, l.jsx)("div", {
                                           className:
-                                            "grid grid-cols-6 sm:grid-cols-8 md:grid-cols-12 gap-2",
+                                            "grid grid-cols-4 sm:grid-cols-6 xl:grid-cols-8 gap-2",
                                           children: G.trends.map((e, s) =>
                                             (0, l.jsxs)(
                                               "div",
                                               {
                                                 className:
                                                   "flex flex-col items-center p-2 rounded-lg border ".concat(
-                                                    e.load > 50
+                                                    e.load == null ? "text-default-400" : e.load > 50
                                                       ? "bg-danger-50 border-danger-100"
                                                       : e.load > 20
                                                         ? "bg-warning-50 border-warning-100"
@@ -986,16 +1062,13 @@
                                                   (0, l.jsxs)("span", {
                                                     className:
                                                       "text-xs font-black ".concat(
-                                                        e.load > 50
+                                                        e.load == null ? "text-default-400" : e.load > 50
                                                           ? "text-danger"
                                                           : e.load > 20
                                                             ? "text-warning-600"
                                                             : "text-success",
                                                       ),
-                                                    children: [
-                                                      "%",
-                                                      Math.round(e.load),
-                                                    ],
+                                                    children: e.load == null ? "—" : "%" + Math.round(e.load),
                                                   }),
                                                 ],
                                               },
@@ -1086,17 +1159,18 @@
                                     className: "pm-button",
                                     "data-tone": "primary",
                                     color: "primary",
-                                    isLoading: k,
+                                    isLoading: busy === "analyze_behavior",
+                                    isDisabled: Boolean(busy) || !clientUuid,
                                     size: "lg",
                                     variant: "shadow",
-                                    onPress: J,
+                                    onPress: () => analyze("analyze_behavior"),
                                     children: "Kullanım profilini oluştur",
                                   }),
                                 ],
                               }),
                             }),
-                            X &&
-                              !X.error &&
+                            X?.message && !X.error && notice(X.message),
+                            X && !X.error && X.valid_sample_count > 0 &&
                               (0, l.jsxs)("div", {
                                 className:
                                   "grid grid-cols-1 md:grid-cols-3 gap-4",
@@ -1110,7 +1184,7 @@
                                         (0, l.jsx)("p", {
                                           className:
                                             "text-xs font-bold text-default-400 uppercase tracking-widest mb-2",
-                                          children: "Ortalama etkinlik",
+                                          children: "Ortalama etkinlik · " + X.username,
                                         }),
                                         (0, l.jsxs)("h4", {
                                           className:
@@ -1202,7 +1276,7 @@
                                               className:
                                                 "font-bold text-default-400 mb-2 flex items-center gap-2",
                                               children:
-                                                "Etkinlik görülmeyen saatler",
+                                                "Çok düşük etkinlik",
                                             }),
                                             (0, l.jsx)("div", {
                                               className: "flex flex-wrap gap-2",

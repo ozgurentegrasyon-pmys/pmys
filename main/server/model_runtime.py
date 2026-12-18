@@ -26,22 +26,25 @@ REDIRECTS = {301, 302, 303, 307, 308}
 
 
 def source_url(value):
+    from .service_settings import host_ok
+
     try:
-        parts = urlsplit(value)
         if not isinstance(value, str) or "\\" in value or len(value) > 4096:
             raise ValueError
+        parts = urlsplit(value)
         if (
             parts.scheme != "https"
             or not parts.hostname
             or parts.username is not None
             or parts.password is not None
-            or parts.fragment
+            or "#" in value
+            or parts.netloc.endswith(":")
             or parts.port == 0
             or any(ord(char) <= 32 or ord(char) == 127 for char in value)
         ):
             raise ValueError
         host = parts.hostname.encode("idna").decode("ascii")
-        if not re.fullmatch(r"[A-Za-z0-9:.-]{1,253}", host):
+        if not host_ok(host):
             raise ValueError
         return parts, host
     except (TypeError, UnicodeError, ValueError):
@@ -191,7 +194,7 @@ def prepare(spec, progress=None):
         )
         for name in candidates:
             if not isinstance(name, str) or not re.fullmatch(
-                r"[A-Za-z0-9][A-Za-z0-9._-]{0,180}\.gguf", name
+                r"[A-Za-z0-9][A-Za-z0-9._-]{0,179}\.gguf", name, re.I
             ):
                 continue
             previous = root / name

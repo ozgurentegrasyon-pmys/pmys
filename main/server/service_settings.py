@@ -390,15 +390,18 @@ def inherited_defaults():
 
 
 def host_ok(value):
+    if not value or "%" in value:
+        return False
     try:
         ipaddress.ip_address(value)
         return True
     except ValueError:
         return bool(
             len(value) <= 253
+            and not re.fullmatch(r"(?:[0-9]+\.){3}[0-9]+", value.removesuffix("."))
             and all(
                 re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", part)
-                for part in value.rstrip(".").split(".")
+                for part in value.removesuffix(".").split(".")
             )
         )
 
@@ -435,8 +438,9 @@ def validate(values, changed_keys):
                     and host_ok(url.hostname)
                     and url.username is None
                     and url.password is None
-                    and not url.query
-                    and not url.fragment
+                    and not url.netloc.endswith(":")
+                    and "?" not in val
+                    and "#" not in val
                     and url.path in ("", "/")
                     and url.port != 0
                 )
@@ -449,9 +453,10 @@ def validate(values, changed_keys):
         elif key == "LDAP_GROUP_SCHEMA":
             valid = val in ("groupOfNames", "posixGroup", "both")
         elif key == "LDAP_ORG_BASE_OU":
-            valid = not val or val.lower().startswith("ou=")
+            valid = not val or (val.lower().startswith("ou=") and bool(val[3:].strip()))
         elif key in ("LDAP_BASE_DN", "LDAP_USER_DN"):
-            valid = "=" in val and val == val.strip()
+            attribute, _, content = val.partition("=")
+            valid = bool(attribute.strip() and content.strip()) and val == val.strip()
         elif key in ("POSTGRES_PASSWORD", "LDAP_PASSWORD"):
             valid = bool(val)
         if not valid:

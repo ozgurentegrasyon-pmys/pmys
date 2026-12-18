@@ -57,16 +57,51 @@
         return a.jsx("div", {className:"ai-dialog-layer",children:a.jsx("section",{className:"ai-native-dialog",role:"dialog","aria-modal":true,"aria-label":label,tabIndex:-1,ref:surface,onKeyDown:handleKeys,children})});
       }
       const recordsApi = l(931180);
+      const useDirectoryRouter = l(9099).useRouter;
       function Page() {
         return a.jsx(l(931180).DirectoryView, {kind:"users", Shared:l(5056).default, Local:g});
       }
       function g({integrated = false}) {
+        const router = useDirectoryRouter();
+        const activeOnly = !integrated && router.query.durum === "etkin";
         const [failed, setFailed] = (0, n.useState)({});
         function loadList(path,setRows) {
           return recordsApi.aiList(path).then(rows => {
             setRows(rows);
             setFailed(errors => ({...errors,[path]:false}));
           }).catch(() => setFailed(errors => ({...errors,[path]:true})));
+        }
+
+        const [savingUser, setSavingUser] = n.useState(false);
+        const [editError, setEditError] = n.useState("");
+        const [changingStatus, setChangingStatus] = n.useState(null);
+        const [statusError, setStatusError] = n.useState("");
+
+        async function updateUser(id, fields) {
+          const response = await fetch(f.tE + "/user/users/" + id + "/", {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(fields),
+          });
+          const data = await response.json().catch(() => null);
+          if (!response.ok || data?.id !== id) {
+            const messages = Object.values(data || {}).flat().filter(message => typeof message === "string");
+            throw new Error(messages.join(" ") || "Oturum kaydı güncellenemedi.");
+          }
+          g(rows => rows.map(row => row.id === id ? data : row));
+        }
+
+        async function toggleStatus(user) {
+          if (changingStatus !== null) return;
+          setChangingStatus(user.id);
+          setStatusError("");
+          try {
+            await updateUser(user.id, {is_active: !user.is_active});
+          } catch (error) {
+            setStatusError(user.username + " · " + error.message);
+          } finally {
+            setChangingStatus(null);
+          }
         }
 
         var e, s;
@@ -137,44 +172,36 @@
             }
           },
           Z = async () => {
-            if (T)
-              try {
-                let e = await fetch(
-                  "".concat(f.tE, "/user/users/").concat(T.id, "/"),
-                  {
-                    method: "PUT",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify(T),
-                  },
-                );
-                if (e.ok) {
-                  let s = await e.json();
-                  (g(
-                    (e) =>
-                      (null == e
-                        ? void 0
-                        : e.map((e) => (e.id === s.id ? s : e))) || [s],
-                  ),
-                    D(null),
-                    C(!1),
-                    F(),
-                    L());
-                } else {
-                  let s = await e.json();
-                  alert(
-                    "Hata: " + (s.detail || "Kullanıcı g\xfcncellenemedi."),
-                  );
-                }
-              } catch (e) {
-                console.error("Kullanıcı g\xfcncelleme hatası:", e);
+            if (!T || savingUser) return;
+            const edits = {};
+            for (const key of ["username", "email", "first_name", "last_name"]) {
+              if (T[key] !== T.original[key]) edits[key] = T[key];
+            }
+            const oldGroups = new Set(T.original.groups.map(group => group.id));
+            if (oldGroups.size !== T.group_ids.length || T.group_ids.some(id => !oldGroups.has(id))) {
+              edits.group_ids = T.group_ids;
+            }
+            setEditError("");
+            setSavingUser(true);
+            try {
+              if (Object.keys(edits).length) {
+                await updateUser(T.id, edits);
+                L();
               }
+              D(null);
+              C(false);
+            } catch (error) {
+              setEditError(error.message);
+            } finally {
+              setSavingUser(false);
+            }
           },
           Q = async () => {
             try {
               let e = await fetch("".concat(f.tE, "/user/groups/"), {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(V),
+                body: JSON.stringify({ ...V, organization: V.organization || null }),
               });
               if (e.ok) {
                 let s = await e.json();
@@ -195,9 +222,13 @@
                 let e = await fetch(
                   "".concat(f.tE, "/user/groups/").concat(O.id, "/"),
                   {
-                    method: "PUT",
+                    method: "PATCH",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify(O),
+                    body: JSON.stringify({
+                      name: O.name,
+                      description: O.description,
+                      organization: O.organization || null,
+                    }),
                   },
                 );
                 if (e.ok) {
@@ -317,6 +348,7 @@
           };
         return (0, a.jsxs)(p.A, {
           children: [
+            statusError && a.jsx("p", {role:"alert", className:"pcy-error", children:statusError}),
             Object.values(failed).some(Boolean) && a.jsx("p",{role:"alert",className:"pcy-error",children:"Oturum kayıtlarının bir bölümü alınamadı. Sayfayı yenileyerek tekrar deneyin."}),
             M &&
               (0, a.jsx)(FormDialog, {
@@ -491,7 +523,7 @@
             S &&
               (0, a.jsx)(FormDialog, {
                 label: T ? "Kullanıcıyı düzenle" : "Yeni kullanıcı",
-                onDismiss: () => (C(false), D(null)),
+                onDismiss: () => { if (!savingUser) { C(false); D(null); } },
                 children: (0, a.jsxs)("div", {
                   className: "ai-dialog-body",
                   children: [
@@ -499,6 +531,7 @@
                       className: "text-xl font-semibold mb-4",
                       children: T ? "Kullanıcıyı düzenle" : "Yeni kullanıcı",
                     }),
+                    T && editError && a.jsx("p", {role:"alert", className:"pcy-error", children:editError}),
                     (0, a.jsx)(i.r, {
                       className: "mb-2",
                       label: "Kullanıcı adı",
@@ -563,10 +596,7 @@
                       selectionMode: "multiple",
                       onSelectionChange: (e) => {
                         let s = Array.from(e).map(Number);
-                        (console.log("Selected groups:", s),
-                          T
-                            ? D({ ...T, group_ids: s })
-                            : J({ ...I, group_ids: s }));
+                        T ? D({ ...T, group_ids: s }) : J({ ...I, group_ids: s });
                       },
                       children: (null != y ? y : []).map((e) =>
                         (0, a.jsx)(r.y, { children: e.name }, e.id.toString()),
@@ -579,6 +609,7 @@
                           className: "pm-button",
                           "data-tone": "neutral",
                           color: "default",
+                          isDisabled: savingUser,
                           onPress: () => {
                             (C(!1), D(null));
                           },
@@ -588,6 +619,8 @@
                           className: "pm-button",
                           "data-tone": "primary",
                           color: "primary",
+                          isLoading: savingUser,
+                          isDisabled: savingUser,
                           onPress: T ? Z : $,
                           children: T ? "G\xfcncelle" : "Kaydet",
                         }),
@@ -633,7 +666,7 @@
                     }),
                     (0, a.jsx)(t.d, {
                       className: "max-w-xs mb-4",
-                      defaultSelectedKeys: O ? [O.organization.toString()] : [],
+                      selectedKeys: (O ?? V).organization ? [String((O ?? V).organization)] : [],
                       label: "Kuruluş seçin",
                       onChange: (e) => {
                         let s = e.target.value;
@@ -764,9 +797,12 @@
                 }),
                 (0, a.jsx)("div", {
                   className: "pm-tools",
-                  children: (0, a.jsx)("h2", {
-                    children: "Kullanıcı hesapları",
-                  }),
+                  children: [
+                    a.jsx("h2", {children: activeOnly ? "Etkin kullanıcılar" : "Kullanıcı hesapları"}, "heading"),
+                    activeOnly && a.jsx("button", {type:"button", className:"pm-button",
+                      onClick: () => router.replace(router.pathname, undefined, {shallow:true}),
+                      children:"Tüm kullanıcıları göster"}, "clear"),
+                  ],
                 }),
                 (0, a.jsxs)("div", {
                   className:
@@ -784,10 +820,9 @@
                             (0, a.jsx)(m.e, { children: "D\xfczenle" }),
                           ],
                         }),
-                        l && l.length > 0
+                        l && l.some(row => !activeOnly || row.is_active)
                           ? (0, a.jsx)(x.E, {
-                              children: l.map((e) => {
-                                let s, l;
+                              children: l.filter(row => !activeOnly || row.is_active).map((e) => {
                                 return (0, a.jsxs)(
                                   h.s,
                                   {
@@ -845,56 +880,15 @@
                                         }),
                                       }),
                                       (0, a.jsx)(j.w, {
-                                        children: (0, a.jsx)(c.R, {
-                                          className: "cursor-pointer",
-                                          color: "".concat(
-                                            e.is_active ? "success" : "danger",
-                                          ),
-                                          onClick:
-                                            ((s = e.id),
-                                            (l = e.is_active),
-                                            async () => {
-                                              let e = !l;
-                                              (
-                                                await fetch(
-                                                  ""
-                                                    .concat(
-                                                      f.tE,
-                                                      "/user/users/",
-                                                    )
-                                                    .concat(s, "/"),
-                                                  {
-                                                    method: "PATCH",
-                                                    headers: {
-                                                      "Content-Type":
-                                                        "application/json",
-                                                    },
-                                                    body: JSON.stringify({
-                                                      is_active: e,
-                                                    }),
-                                                  },
-                                                )
-                                              ).ok
-                                                ? g(
-                                                    (l) =>
-                                                      (null == l
-                                                        ? void 0
-                                                        : l.map((l) =>
-                                                            l.id === s
-                                                              ? {
-                                                                  ...l,
-                                                                  is_active: e,
-                                                                }
-                                                              : l,
-                                                          )) || null,
-                                                  )
-                                                : console.error(
-                                                    "Etkinlik durumu güncellenemedi.",
-                                                  );
-                                            }),
-                                          children: e.is_active
-                                            ? "Aktif"
-                                            : "Pasif",
+                                        children: a.jsx("button", {
+                                          type: "button",
+                                          disabled: changingStatus !== null,
+                                          "aria-label": e.username + (e.is_active ? " hesabını devre dışı bırak" : " hesabını etkinleştir"),
+                                          onClick: () => toggleStatus(e),
+                                          children: a.jsx(c.R, {
+                                            color: e.is_active ? "success" : "danger",
+                                            children: e.is_active ? "Aktif" : "Pasif",
+                                          }),
                                         }),
                                       }),
                                       (0, a.jsxs)(j.w, {
@@ -905,8 +899,10 @@
                                             className:
                                               "pm-button pm-button-icon text-blue-600 hover:text-blue-800 cursor-pointer",
                                             onClick: () => {
+                                              setEditError("");
                                               (D({
                                                 ...e,
+                                                original: e,
                                                 group_ids: e.groups.map(
                                                   (e) => e.id,
                                                 ),

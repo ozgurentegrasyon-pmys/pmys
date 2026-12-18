@@ -359,10 +359,9 @@
           [v, N] = (0, t.useState)(null),
           [k, w] = (0, t.useState)(null),
           [E, P] = (0, t.useState)(null),
-          [S, C] = (0, t.useState)([]),
-          [A, _] = (0, t.useState)([]),
-          [z, T] = (0, t.useState)([]),
-          [D, H] = (0, t.useState)([]),
+          [z, T] = t.useState([]),
+          [changes, setChanges] = t.useState({}),
+          [assigning, setAssigning] = t.useState(false),
           [M, O] = (0, t.useState)(!1),
           [U, B] = (0, t.useState)(null),
           [K, R] = (0, t.useState)({
@@ -445,38 +444,28 @@
                 console.error("Politika g\xfcncelleme hatası:", e);
               }
           },
-          F = async (e, a) => {
-            if (0 === e.length)
-              return void alert("En az bir kullanıcı se\xe7melisiniz.");
-            try {
-              await writeSession("session-rules", {user_ids:e.map(Number),policy_ids:a.map(Number)});
-            } catch (e) {
-              (I(),
-                (0, d.$U)({
-                  title: "Atama tamamlanamadı.",
-                  description:
-                    e instanceof Error ? e.message : "Bağlantı hatası.",
-                  color: "danger",
-                }));
-              return;
+          F = async () => {
+            if (assigning || !selected.length) return;
+            const payload = {user_ids:selected.map(user => user.id), policy_ids:[]};
+            const mixed = [];
+            for (const rule of a) {
+              const state = ruleState(rule.id);
+              if (state.isIndeterminate) mixed.push(rule.id);
+              else if (state.isSelected) payload.policy_ids.push(rule.id);
             }
-            (I(),
-              C([]),
-              _([]),
-              T([]),
-              H([]),
-              (0, d.$U)({
-                title: "Politikalar kaydedildi.",
-                description: ""
-                  .concat(a.length, " politika ")
-                  .concat(
-                    e.length,
-                    " kullanıcıya atandı. Uygulama istemcide sıraya alınır. Sonucu politika kayıtlarında görebilirsiniz.",
-                  ),
-                timeout: 5e3,
-                shouldShowTimeoutProgress: !0,
-                color: "success",
-              }));
+            if (mixed.length) payload.preserve_policy_ids = mixed;
+            setAssigning(true);
+            try {
+              const result = await writeSession("session-rules", payload);
+              T([]);
+              setChanges({});
+              await I();
+              d.$U({title: result.updated ? "Oturum kuralları kaydedildi." : "Kurallarda değişiklik yok.", color:"success"});
+            } catch (error) {
+              d.$U({title:"Atama tamamlanamadı.", description:error.message, color:"danger"});
+            } finally {
+              setAssigning(false);
+            }
           },
           J = async (e, a) => {
             confirm(a + " adlı politika silinsin mi") &&
@@ -516,6 +505,33 @@
                 : E.flatMap((e) => e.groups.map((e) => [e.id, e]))) || [],
             ).values(),
           );
+        const selected = (E || []).filter(user => z.includes(user.id));
+        function targetState(users) {
+          const count = users.filter(user => z.includes(user.id)).length;
+          return {
+            isSelected: count > 0 && count === users.length,
+            isIndeterminate: count > 0 && count < users.length,
+            isDisabled: assigning,
+            onValueChange: checked => {
+              const ids = new Set(z);
+              for (const user of users) {
+                if (checked) ids.add(user.id);
+                else ids.delete(user.id);
+              }
+              T([...ids]);
+              if (!ids.size) setChanges({});
+            },
+          };
+        }
+        function ruleState(id) {
+          const count = selected.filter(user => user.policies.includes(id)).length;
+          return {
+            isSelected: changes[id] ?? (count > 0 && count === selected.length),
+            isIndeterminate: changes[id] === undefined && count > 0 && count < selected.length,
+            isDisabled: assigning,
+            onValueChange: checked => setChanges(previous => ({...previous, [id]:checked})),
+          };
+        }
         return (0, s.jsxs)(b.A, {
           children: [
             Object.values(failed).some(Boolean) && s.jsx("p",{role:"alert",className:"pcy-error",children:"Oturum kayıtlarının bir bölümü alınamadı. Sayfayı yenileyerek tekrar deneyin."}),
@@ -557,7 +573,7 @@
                     (0, s.jsx)(r.d, {
                       className: "max-w-xs mb-4",
                       label: "Politika türünü seçin",
-                      selectedKeys: U ? [U.policy_type] : [K.policy_type],
+                      selectedKeys: (U || K).policy_type ? [String((U || K).policy_type)] : [],
                       onChange: (e) => {
                         let a = e.target.value;
                         (w(
@@ -695,59 +711,7 @@
                         m.A,
                         {
                           className: "block mb-1",
-                          isSelected: S.includes(e.id),
-                          onValueChange: () => {
-                            var a;
-                            return (
-                              (a = e.id),
-                              void C((e) => {
-                                let l = e.includes(a),
-                                  s = l ? e.filter((e) => e !== a) : [...e, a],
-                                  t = (null != E ? E : []).filter((e) =>
-                                    e.groups.some((e) => e.organization === a),
-                                  );
-                                return (
-                                  _((e) => {
-                                    let s = new Set(
-                                        t.flatMap((e) =>
-                                          e.groups
-                                            .filter((e) => e.organization === a)
-                                            .map((e) => e.id),
-                                        ),
-                                      ),
-                                      r = new Set(e);
-                                    return (
-                                      s.forEach((e) =>
-                                        l ? r.delete(e) : r.add(e),
-                                      ),
-                                      Array.from(r)
-                                    );
-                                  }),
-                                  T((e) => {
-                                    let a = new Set(e);
-                                    return (
-                                      t.forEach((e) =>
-                                        l ? a.delete(e.id) : a.add(e.id),
-                                      ),
-                                      Array.from(a)
-                                    );
-                                  }),
-                                  H((e) => {
-                                    let a = new Set(e);
-                                    return (
-                                      t.forEach((e) =>
-                                        e.policies.forEach((e) => {
-                                          l ? a.delete(e) : a.add(e);
-                                        }),
-                                      ),
-                                      Array.from(a)
-                                    );
-                                  }),
-                                  s
-                                );
-                              })
-                            );
-                          },
+                          ...targetState(E.filter(user => user.groups.some(group => group.organization === e.id))),
                           children: e.name,
                         },
                         e.id,
@@ -772,43 +736,7 @@
                         m.A,
                         {
                           className: "block mb-1",
-                          isSelected: A.includes(e.id),
-                          onValueChange: () => {
-                            var a;
-                            return (
-                              (a = e.id),
-                              void _((e) => {
-                                let l = e.includes(a),
-                                  s = l ? e.filter((e) => e !== a) : [...e, a],
-                                  t = (null != E ? E : []).filter((e) =>
-                                    e.groups.some((e) => e.id === a),
-                                  );
-                                return (
-                                  T((e) => {
-                                    let a = new Set(e);
-                                    return (
-                                      t.forEach((e) =>
-                                        l ? a.delete(e.id) : a.add(e.id),
-                                      ),
-                                      Array.from(a)
-                                    );
-                                  }),
-                                  H((e) => {
-                                    let a = new Set(e);
-                                    return (
-                                      t.forEach((e) =>
-                                        e.policies.forEach((e) => {
-                                          l ? a.delete(e) : a.add(e);
-                                        }),
-                                      ),
-                                      Array.from(a)
-                                    );
-                                  }),
-                                  s
-                                );
-                              })
-                            );
-                          },
+                          ...targetState(E.filter(user => user.groups.some(group => group.id === e.id))),
                           children: e.name,
                         },
                         e.id,
@@ -838,48 +766,8 @@
                             m.A,
                             {
                               className: "block mb-1",
-                              isSelected: z.includes(e.id),
-                              onValueChange: () => {
-                                T((a) => {
-                                  if (a.includes(e.id)) {
-                                    let l = a.filter((a) => a !== e.id);
-                                    return (
-                                      H((e) => {
-                                        let a =
-                                            (null == E
-                                              ? void 0
-                                              : E.filter((e) =>
-                                                  l.includes(e.id),
-                                                )) || [],
-                                          s = new Set();
-                                        for (let e of a)
-                                          for (let a of e.policies) s.add(a);
-                                        return e.filter((e) => s.has(e));
-                                      }),
-                                      l
-                                    );
-                                  }
-                                  {
-                                    let l = [...a, e.id];
-                                    return (
-                                      H((a) =>
-                                        Array.from(
-                                          new Set([...a, ...e.policies]),
-                                        ),
-                                      ),
-                                      l
-                                    );
-                                  }
-                                });
-                              },
-                              children: [
-                                e.username,
-                                " (",
-                                e.first_name,
-                                " ",
-                                e.last_name,
-                                ")",
-                              ],
+                              ...targetState([e]),
+                              children: [e.username, [e.first_name, e.last_name].filter(Boolean).join(" ")].filter(Boolean).join(" · "),
                             },
                             e.id,
                           ),
@@ -907,12 +795,7 @@
                         m.A,
                         {
                           className: "block mb-1",
-                          isSelected: D.includes(e.id),
-                          onValueChange: (a) => {
-                            H((l) =>
-                              a ? [...l, e.id] : l.filter((a) => a !== e.id),
-                            );
-                          },
+                          ...ruleState(e.id),
                           children: e.name,
                         },
                         e.id,
@@ -925,11 +808,10 @@
               children: (0, s.jsx)(o.T, {
                 "data-tone": "primary",
                 className: "pm-button",
-                isDisabled: !z.length,
-                color: "primary",
-                onPress: () => {
-                  F(z, D);
-                },
+                  isDisabled: assigning || !selected.length || !a || Object.values(failed).some(Boolean),
+                  isLoading: assigning,
+                  color: "primary",
+                  onPress: F,
                 children: "Kuralları ata",
               }),
             }),

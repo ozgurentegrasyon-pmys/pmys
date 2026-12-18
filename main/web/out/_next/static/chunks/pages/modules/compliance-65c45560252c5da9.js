@@ -24,25 +24,43 @@
         const section = moduleUi.screenSection("compliance", selected);
         let [l, i] = (0, n.useState)(null),
           [t, c] = (0, n.useState)("");
+        const [revision, refresh] = (0, n.useState)(0);
+        (0, n.useEffect)(() => {
+          if (selected.key) return;
+          let request;
+          async function load() {
+            request?.abort();
+            const controller = new AbortController();
+            request = controller;
+            try {
+              const response = await fetch("/api/modules/compliance/internal/summary", {
+                credentials: "same-origin", cache: "no-store", signal: controller.signal,
+              });
+              if (!response.ok) throw Error();
+              const data = await response.json();
+              if (controller.signal.aborted) return;
+              if (!["devices", "connected", "findings", "integrity"].every(
+                key => Number.isSafeInteger(data[key]) && data[key] >= 0
+              ) || data.connected > data.devices) throw Error();
+              i(data);
+              c("");
+            } catch {
+              if (controller.signal.aborted) return;
+              i(null);
+              c("Uyumluluk bilgileri alınamadı.");
+            }
+          }
+          const visible = () => { if (!document.hidden) load(); };
+          const interval = setInterval(visible, 30000);
+          document.addEventListener("visibilitychange", visible);
+          load();
+          return () => {
+            request?.abort();
+            clearInterval(interval);
+            document.removeEventListener("visibilitychange", visible);
+          };
+        }, [selected.key, revision]);
         return (
-          (0, n.useEffect)(() => {
-            let e = new AbortController();
-            return (
-              fetch("/api/modules/compliance/internal/summary", {
-                credentials: "same-origin",
-                signal: e.signal,
-              })
-                .then(async (e) => {
-                  if (!e.ok) throw Error("Uyumluluk hizmetine ulaşılamadı.");
-                  return e.json();
-                })
-                .then(i)
-                .catch((e) => {
-                  "AbortError" !== e.name && c(e.message);
-                }),
-              () => e.abort()
-            );
-          }, []),
           (0, r.jsxs)("section", {
             children: [
               (0, r.jsxs)("header", {
@@ -85,10 +103,13 @@
               }),
               t &&
                 !selected.key &&
-                (0, r.jsx)("p", {
+                (0, r.jsxs)("p", {
                   role: "alert",
                   className: "error-box",
-                  children: t,
+                  children: [t, " ", (0, r.jsx)("button", {
+                    type: "button", className: "text-button",
+                    onClick: () => refresh(value => value + 1), children: "Yeniden dene"
+                  }, "retry")],
                 }),
               !selected.key &&
                 (0, r.jsx)("div", {
@@ -108,7 +129,7 @@
                       "wifi",
                       "success",
                       "ajanlar",
-                      "Son 2 dakikada iletişim kuran ajanlar",
+                      "Son 90 saniyede iletişim kuran ajanlar",
                     ],
                     [
                       "findings",

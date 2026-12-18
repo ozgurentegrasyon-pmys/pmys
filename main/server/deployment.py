@@ -5,11 +5,13 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import uuid
 from collections import deque
 from copy import deepcopy
+from pathlib import Path
 
 import yaml
 from fastapi import HTTPException
@@ -22,6 +24,16 @@ def descriptor(module):
     if not path.is_file():
         path = settings.ROOT.parent / module / "module.json"
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+
+def healthy(response, module):
+    if not response.is_success:
+        return False
+    try:
+        data = response.json()
+    except ValueError:
+        return False
+    return isinstance(data, dict) and data.get("ok") is True and data.get("module") == module
 
 
 def preflight():
@@ -391,6 +403,9 @@ def execute(job_id, args, timeout=3600):
 
 def install(job_id, modules, pull):
     compose_path = settings.DATA / "compose.yaml"
+    previous = None
+    running = []
+    replaced = False
     try:
         if not preflight()["ready"]:
             raise RuntimeError("Docker, Compose veya disk alanı ön kontrolü başarısız")
@@ -400,13 +415,21 @@ def install(job_id, modules, pull):
 
         values = effective_values()
         document = compose_document(merged, values)
-        service_settings.atomic_write(
-            compose_path, serialize_compose(document).encode()
-        )
-        base = ["docker", "compose", "-p", "pmys-modules", "-f", str(compose_path)]
+        rendered = serialize_compose(document).encode()
         if pull:
             update_job(job_id, "pull", "Seçilen modüllerin imajları indiriliyor")
-            execute(job_id, base + ["pull"])
+            with tempfile.TemporaryDirectory(dir=settings.DATA) as directory:
+                draft = Path(directory) / "compose.yaml"
+                service_settings.atomic_write(draft, rendered)
+                execute(job_id, service_settings.compose(draft) + ["pull"])
+        if compose_path.exists():
+            previous = compose_path.read_bytes()
+            if previous != rendered:
+                running = sorted(service_settings.running_services(compose_path))
+        if previous != rendered:
+            service_settings.atomic_write(compose_path, rendered)
+            replaced = True
+        base = service_settings.compose(compose_path)
         update_job(job_id, "database", "Ortak veritabanı hazırlanıyor")
         execute(
             job_id,
@@ -477,14 +500,24 @@ def install(job_id, modules, pull):
             model_runtime.install(
                 lambda stage, message: update_job(job_id, "model", message)
             )
-        database.set_state("installed_modules", merged)
         with database.connection(True) as db:
+            db.execute(
+                "INSERT INTO state(key,value) VALUES('installed_modules',?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (json.dumps(merged),),
+            )
             db.execute(
                 "UPDATE installations SET status='succeeded',stage='complete',finished=? WHERE id=?",
                 (time.time(), job_id),
             )
     except Exception as exc:
         message = str(exc)
+        if replaced and previous is not None:
+            try:
+                service_settings.atomic_write(compose_path, previous)
+                service_settings.wait_for_services(compose_path, running)
+            except (OSError, HTTPException):
+                message = "Önceki hizmet yapılandırması geri yüklenemedi. " + message
         for secret in hidden_values():
             message = message.replace(secret, "[gizli]")
         with database.connection(True) as db:
@@ -514,5 +547,14 @@ def begin(modules, pull=True):
                 "INSERT INTO installations(id,modules,status,stage,created) VALUES (?,?,'running','preflight',?)",
                 (job_id, json.dumps(selected), time.time()),
             )
-    threading.Thread(target=install, args=(job_id, selected, pull), daemon=True).start()
+    try:
+        threading.Thread(target=install, args=(job_id, selected, pull), daemon=True).start()
+    except RuntimeError:
+        message = "Kurulum başlatılamadı. Yeniden deneyin."
+        with database.connection(True) as db:
+            db.execute(
+                "UPDATE installations SET status='failed',error=?,finished=? WHERE id=?",
+                (message, time.time(), job_id),
+            )
+        raise HTTPException(503, message) from None
     return {"id": job_id, "status": "running"}

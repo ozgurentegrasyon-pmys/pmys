@@ -219,7 +219,7 @@ test("Uyumluluk raporu ve günlük filtreleri geçmişteki adresle geri yükleni
     assert.equal(screen.key, key);
     assertNavigation("compliance", activeRoute, screen);
     const workspace = api.EmbeddedWorkspace({ id: "compliance", screen });
-    const frames = find(workspace, (node) => node.type === "iframe");
+    const frames = find(workspace.type(workspace.props), (node) => node.type === "iframe");
     assert.equal(frames.length, 1);
     assert.equal(frames[0].props.src, "/apps/compliance/" + framePath);
   }
@@ -272,4 +272,84 @@ test("Desteklenmeyen politika yalnız önceki atamanın sahibinde kalır", () =>
   assert.deepEqual(wanted(rules, owners[0]), [11, 13, 14]);
   assert.deepEqual(wanted(rules, owners[1]), [13, 14]);
   assert.deepEqual(wanted(rules.slice(1), owners[0]), [13, 14]);
+});
+
+test("Modül yüklenirken ve sayfa değiştiğinde dışarı tıklayınca menü kapanır", () => {
+  const source = readFileSync(path.join(pages, shell), "utf8");
+  const start = source.indexOf("function bindHeaderMenus(");
+  const end = source.indexOf("\n      function ", start + 1);
+  const document = new EventTarget();
+  const window = new EventTarget();
+  const frame = { contentDocument: new EventTarget() };
+  document.querySelector = () => frame;
+  const menu = { open: false, contains: (target) => target === document };
+  const header = {
+    contains: menu.contains,
+    querySelector: () => ({ getAttribute: () => "false" }),
+    querySelectorAll: () => menu.open ? [menu] : [],
+  };
+  const bind = vm.runInNewContext("(" + source.slice(start, end) + ")", { document, window });
+  const cleanup = bind(header, () => {});
+  const previous = frame.contentDocument;
+  frame.contentDocument = new EventTarget();
+  document.dispatchEvent(new Event("click"));
+  menu.open = true;
+  previous.dispatchEvent(new Event("click"));
+  assert.ok(menu.open);
+  frame.contentDocument.dispatchEvent(new Event("click"));
+  assert.equal(menu.open, false);
+  const next = new EventTarget();
+  frame.contentDocument = next;
+  window.dispatchEvent(new Event("blur"));
+  menu.open = true;
+  next.dispatchEvent(new Event("click"));
+  assert.equal(menu.open, false);
+  cleanup();
+  menu.open = true;
+  next.dispatchEvent(new Event("click"));
+  assert.ok(menu.open);
+});
+
+test("Modül hatasında yeniden deneme aynı adresi açar, yetki hatasında içeriği gizler", () => {
+  activeRoute = routeInfo("/modules/compliance/?ekran=gunlukler&page=3");
+  const screen = api.currentScreen("compliance", activeRoute);
+  const workspace = api.EmbeddedWorkspace({ id: "compliance", screen });
+  const useState = React.useState;
+  const state = [];
+  let index;
+  React.useState = initial => {
+    const key = index++;
+    if (!(key in state)) state[key] = initial;
+    return [state[key], next => {
+      state[key] = typeof next === "function" ? next(state[key]) : next;
+    }];
+  };
+  const render = () => {
+    index = 0;
+    return workspace.type(workspace.props);
+  };
+  const load = (frame, responseStatus) => {
+    const performance = { getEntriesByType: () => [{ responseStatus }] };
+    frame.props.onLoad({ currentTarget: { contentDocument: { defaultView: { performance } } } });
+  };
+  try {
+    const isFrame = node => node.type === "iframe";
+    const isRetry = node => node.type === "button" && node.children.includes("Yeniden dene");
+    const initial = find(render(), isFrame)[0];
+    load(initial, 503);
+    const failed = render();
+    assert.equal(find(failed, isFrame).length, 0);
+    assert.equal(find(failed, node => node.props.role === "alert").length, 1);
+    find(failed, isRetry)[0].props.onClick();
+    const second = find(render(), isFrame)[0];
+    assert.notEqual(second.props.key, initial.props.key);
+    assert.equal(second.props.src, "/apps/compliance/logs/?page=3");
+    load(second, 403);
+    const denied = render();
+    assert.equal(find(denied, isFrame).length, 0);
+    assert.equal(find(denied, isRetry).length, 0);
+    assert.equal(find(denied, node => node.children.includes("Bu sayfayı görüntüleme yetkiniz yok.")).length, 1);
+  } finally {
+    React.useState = useState;
+  }
 });

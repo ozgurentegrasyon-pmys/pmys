@@ -1,4 +1,3 @@
-import ipaddress
 import logging
 import re
 import time
@@ -60,6 +59,15 @@ def fields():
             "url",
             settings.PUBLIC_URL,
             help="Yeni ajan kayıtlarında kullanılacak adres. Kurulu ajanlar kendi kayıtlı adreslerini kullanır.",
+        ),
+        field(
+            "network",
+            "PMYS_VNC_GATEWAY_URL",
+            "VNC ağ geçidi adresi",
+            "url",
+            "",
+            optional=True,
+            help="HTTPS adresi girin. Ağ geçidi, /session/{istemci kimliği} yolunda oturum ve erişim denetimi yapmalıdır.",
         ),
         field(
             "network",
@@ -273,6 +281,8 @@ def document(record=None):
 
 
 def address(value):
+    from .service_settings import host_ok
+
     try:
         parts = urlsplit(value)
         port = parts.port
@@ -285,19 +295,15 @@ def address(value):
         ):
             raise ValueError
         if (
-            parts.fragment
-            or parts.query
+            "#" in value
+            or "?" in value
+            or parts.netloc.endswith(":")
             or any(c.isspace() for c in value)
             or "\\" in value
             or port == 0
         ):
             raise ValueError
-        if ":" in hostname:
-            ipaddress.IPv6Address(hostname)
-        elif not all(
-            re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label)
-            for label in hostname.rstrip(".").split(".")
-        ):
+        if not host_ok(hostname):
             raise ValueError
         return parts
     except (ValueError, UnicodeError):
@@ -324,11 +330,17 @@ def validated_value(row, value):
             and 0 < len(value) <= row.get("maxLength", 1024)
             and all(ord(c) >= 32 and ord(c) != 127 for c in value)
         )
-        if valid and kind != "password":
-            value = value.strip()
-            valid = bool(value)
+        if valid:
+            valid = bool(value.strip())
+            if kind != "password":
+                value = value.strip()
     if not valid:
         raise HTTPException(422, f"{label} için geçerli bir değer girin.")
+    if row["key"] == "PMYS_VNC_GATEWAY_URL":
+        parts = address(value)
+        if parts.scheme != "https" or "?" in value or "#" in value:
+            raise HTTPException(422, "VNC ağ geçidi için sorgu içermeyen bir HTTPS adresi girin.")
+        value = value.rstrip("/")
     if row["key"] == "PMYS_PUBLIC_URL" or row["group"] == "modules":
         parts = address(value)
         if parts.path not in ("", "/"):
@@ -372,12 +384,14 @@ def check_routes(values, changes, installed):
             response = httpx.get(
                 values[key] + path, timeout=5, follow_redirects=False, trust_env=False
             )
-            response.raise_for_status()
+            if deployment.healthy(response, module):
+                continue
         except httpx.HTTPError:
-            raise HTTPException(
-                422,
-                f"{settings.MODULES[module]['title']} bu adreste sağlık kontrolüne yanıt vermedi.",
-            ) from None
+            pass
+        raise HTTPException(
+            422,
+            f"{settings.MODULES[module]['title']} bu adreste doğrulanamadı.",
+        ) from None
 
 
 def audit_commit(change):

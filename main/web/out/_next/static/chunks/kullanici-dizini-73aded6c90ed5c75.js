@@ -173,7 +173,11 @@
         return {
           records,
           error,
-          reload: () => setRevision((value) => value + 1),
+          reload: () => {
+            setError("");
+            setRecords(null);
+            setRevision(value => value + 1);
+          },
         };
       }
       module.exports = {
@@ -287,12 +291,13 @@
           policies: await readList("/policy/policies/?paginate=false"),
         };
       }
-      function UserIdentity({ row, onClick }) {
+      function UserIdentity({ row, onClick, disabled }) {
         return h(
           "button",
           {
             type: "button",
             className: "pcy-person",
+            disabled,
             onClick,
             "aria-label": fullName(row) + " kullanıcı bilgileri",
           },
@@ -344,6 +349,7 @@
                 }
               : { name: row?.name || "", description: row?.description || "" },
         );
+        const original = React.useRef(values).current;
         React.useEffect(() => {
           const el = ref.current;
           el.showModal();
@@ -369,6 +375,7 @@
             { label, key },
             h("input", {
               value: values[key],
+              disabled: busy,
               onChange: (e) => set(key, e.target.value),
               ...props,
             }),
@@ -384,21 +391,18 @@
               kind +
               "/" +
               (row ? encodeURIComponent(row.id) + "/" : "");
-            const body =
-              kind !== "organizations"
-                ? {
-                    ...values,
-                    organization:
-                      values.organization === ""
-                        ? null
-                        : Number(values.organization),
-                  }
-                : values;
-            await request(
-              path,
-              action === "delete" ? "DELETE" : editing ? "PUT" : "POST",
-              action === "delete" ? undefined : body,
-            );
+            const body = { ...values };
+            if ("organization" in body) body.organization = body.organization === "" ? null : Number(body.organization);
+            if (editing) {
+              for (const [key, value] of Object.entries(body)) {
+                const before = key === "organization" ? original[key] || null : original[key];
+                if (Array.isArray(value)
+                  ? value.length === before.length && value.every(id => before.includes(id))
+                  : before === value) delete body[key];
+              }
+            }
+            if (action === "delete") await request(path, "DELETE");
+            else if (!editing || Object.keys(body).length) await request(path, editing ? "PATCH" : "POST", body);
             onSave();
             onClose();
           } catch (problem) {
@@ -439,7 +443,7 @@
         }
         function organizationField() {
           return h(FormField, {label: "Kuruluş"}, h("select", {
-            "aria-label": "Kuruluş", value: values.organization, onChange: event => set("organization", event.target.value),
+            "aria-label": "Kuruluş", disabled: busy, value: values.organization, onChange: event => set("organization", event.target.value),
           }, h("option", {value: ""}, "Kuruluş seçin"), data.organizations.map(org =>
             h("option", {key: org.id, value: org.id}, org.name))));
         }
@@ -448,7 +452,7 @@
             !items.length && h("small", null, empty),
             items.map(item => h("label", {key: item.id},
               h("input", {
-                type: "checkbox", checked: values[key].includes(item.id),
+                type: "checkbox", disabled: busy, checked: values[key].includes(item.id),
                 onChange: event => set(key, event.target.checked ? [...values[key], item.id] : values[key].filter(id => id !== item.id)),
               }), nameOf(item))));
         }
@@ -493,7 +497,7 @@
               FormField,
               { label: "Açıklama" },
               h("textarea", {
-                rows: 3,
+                rows: 3, disabled: busy,
                 value: values.description,
                 onChange: (e) => set("description", e.target.value),
               }),
@@ -561,6 +565,8 @@
         );
       }
       function UsersPage() {
+        const router = require(9099).useRouter();
+        const activeOnly = router.query.durum === "etkin";
         const { records, error, reload } = useLoad(loadDirectory);
         const [query, setQuery] = React.useState(""),
           [view, setView] = React.useState("all"),
@@ -568,9 +574,12 @@
         const [statusBusy, setStatusBusy] = React.useState(null),
           [statusError, setStatusError] = React.useState("");
         function open(kind, action, row = null) {
+          if (statusBusy !== null) return;
+          setStatusError("");
           setDialog({ kind, action, row });
         }
         async function toggle(row) {
+          if (statusBusy !== null || dialog) return;
           setStatusBusy(row.id);
           setStatusError("");
           try {
@@ -619,6 +628,7 @@
                             "Kullanıcı",
                             h(UserIdentity, {
                               row,
+                              disabled: statusBusy !== null,
                               onClick: () => open(kind, "details", row),
                             }),
                             "pcy-record-name",
@@ -632,7 +642,9 @@
                               h(
                                 "span",
                                 null,
-                                unique((row.groups || []).map(groupLabel)) ||
+                                unique((row.groups || []).map(group =>
+                                  group.organization_name === row.organization_name ? group.name : groupLabel(group),
+                                )) ||
                                   "—",
                               ),
                               h(
@@ -693,6 +705,7 @@
                           className: "pcy-icon-button",
                           "aria-label": title + " · " + verb,
                           title: verb,
+                          disabled: statusBusy !== null,
                           onClick: () => open(kind, action, row),
                         },
                         icon(symbol, 16),
@@ -725,7 +738,7 @@
                 label: "Kullanıcı ekle",
                 symbol: "plus",
                 tone: "primary",
-                disabled: !records,
+                disabled: !records || statusBusy !== null,
                 onClick: () => open("users", "edit"),
               }),
             }),
@@ -741,10 +754,19 @@
                 "select",
                 {
                   "aria-label": "Kayıt türü",
-                  value: view,
-                  onChange: (e) => setView(e.target.value),
+                  value: activeOnly ? "active" : view,
+                  onChange: (e) => {
+                    const next = e.target.value;
+                    setView(next === "active" ? "users" : next);
+                    if ((next === "active") === activeOnly) return;
+                    const query = { ...router.query };
+                    if (activeOnly) delete query.durum;
+                    else query.durum = "etkin";
+                    router.replace({ pathname: router.pathname, query }, undefined, { shallow: true, scroll: false });
+                  },
                 },
                 h("option", { value: "all" }, "Tüm kayıt türleri"),
+                h("option", { value: "active" }, "Etkin kullanıcılar"),
                 Object.entries(catalog).map(([key, d]) =>
                   h("option", { key, value: key }, d.title),
                 ),
@@ -760,10 +782,10 @@
             !records && !error && h(Empty, null, "Kayıtlar yükleniyor…"),
             records &&
               Object.entries(catalog)
-                .filter(([kind]) => view === "all" || view === kind)
+                .filter(([kind]) => activeOnly ? kind === "users" : view === "all" || view === kind)
                 .map(([kind, def]) => {
                   const rows = records[kind].filter((row) =>
-                    matches(query, fields(row, kind)),
+                    (!activeOnly || row.is_active) && matches(query, fields(row, kind)),
                   );
                   return h(
                     "section",
@@ -788,6 +810,7 @@
                         h(Button, {
                           label: def.create,
                           symbol: "plus",
+                          disabled: statusBusy !== null,
                           onClick: () => open(kind, "edit"),
                         }),
                     ),
@@ -798,7 +821,7 @@
                           null,
                           query.trim()
                             ? "Aramanızla eşleşen kayıt bulunamadı."
-                            : "Henüz kayıt yok.",
+                            : activeOnly ? "Etkin kullanıcı yok." : "Henüz kayıt yok.",
                         ),
                   );
                 }),

@@ -24,26 +24,55 @@
         const section = moduleUi.screenSection("aeks", selected);
         let [a, s] = (0, r.useState)(null),
           [t, c] = (0, r.useState)("");
+        const [revision, refresh] = (0, r.useState)(0);
+        const [locked, setLocked] = (0, r.useState)(false);
+        (0, r.useEffect)(() => {
+          if (selected.key) return;
+          let request;
+          async function load() {
+            request?.abort();
+            const controller = new AbortController();
+            request = controller;
+            try {
+              const response = await fetch("/api/modules/aeks/internal/summary", {
+                credentials: "same-origin", cache: "no-store", signal: controller.signal,
+              });
+              if (controller.signal.aborted) return;
+              if (response.status === 423) {
+                setLocked(true);
+                s(null);
+                return;
+              }
+              if (!response.ok) throw Error();
+              const data = await response.json();
+              if (controller.signal.aborted) return;
+              if (!["devices", "pending", "connected", "threats"].every(k => Number.isSafeInteger(data[k]) && data[k] >= 0) ||
+                  data.connected > data.devices) throw Error();
+              s(data);
+              setLocked(false);
+              c("");
+            } catch (error) {
+              if (controller.signal.aborted) return;
+              s(null);
+              c("Ağ erişim bilgileri alınamadı.");
+            }
+          }
+          const visible = () => { if (!document.hidden) load(); };
+          const changed = event => { if (event.key === "pmys-aeks-lock") load(); };
+          const interval = setInterval(visible, 30000);
+          window.addEventListener("storage", changed);
+          document.addEventListener("visibilitychange", visible);
+          load();
+          return () => {
+            request?.abort();
+            clearInterval(interval);
+            window.removeEventListener("storage", changed);
+            document.removeEventListener("visibilitychange", visible);
+          };
+        }, [selected.key, revision]);
+        if (!selected.key && locked)
+          return (0, l.jsx)(moduleUi.EmbeddedWorkspace, {id: "aeks", screen: {key:"kilit",label:"Ekran kilidi",path:"lock/"}});
         return (
-          (0, r.useEffect)(() => {
-            let e = new AbortController();
-            return (
-              fetch("/api/modules/aeks/internal/summary", {
-                credentials: "same-origin",
-                signal: e.signal,
-              })
-                .then(async (e) => {
-                  if (!e.ok)
-                    throw Error("Ağ erişim denetimi hizmetine ulaşılamadı.");
-                  return e.json();
-                })
-                .then(s)
-                .catch((e) => {
-                  "AbortError" !== e.name && c(e.message);
-                }),
-              () => e.abort()
-            );
-          }, []),
           (0, l.jsxs)("section", {
             children: [
               (0, l.jsxs)("header", {
@@ -88,10 +117,12 @@
               }),
               t &&
                 !selected.key &&
-                (0, l.jsx)("p", {
+                (0, l.jsxs)("p", {
                   role: "alert",
                   className: "error-box",
-                  children: t,
+                  children: [t, " ", (0, l.jsx)("button", {
+                    type:"button", className:"text-button", onClick: () => refresh(n => n + 1), children:"Yeniden dene"
+                  }, "retry")],
                 }),
               !selected.key &&
                 (0, l.jsx)("div", {

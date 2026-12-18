@@ -1,8 +1,23 @@
 import { loadDeviceInventory } from "./cihazlar.js";
 
-function recipients(inventory) {
+const columns = ["İstemci", "Ağ adresleri", "Bağlantı", "Son görülme", "Modül"];
+
+function inventoryFields(device) {
+  const info = device.inventory || {};
+  const value = name => typeof info[name] === "string" ? info[name] : "";
+  return {
+    hostname: value("hostname"),
+    ip: value("ip_address"),
+    mac: value("mac_address"),
+    os: value("os_version") || value("platform") || value("os"),
+  };
+}
+
+function recipients(inventory, onlineOnly) {
   if (inventory?.moduleError) return [];
-  return (inventory?.devices || []).filter(item => item.enabled && item.record?.uuid).map(item => item.record);
+  return (inventory?.devices || [])
+    .filter(item => item.enabled && item.record?.uuid && (!onlineOnly || item.device.online))
+    .map(item => item.record);
 }
 
 function sameDevice(left, right) {
@@ -22,7 +37,7 @@ function searchable(value) {
 export function createInventoryPage(React, Layout, Workspace, module, Icon) {
   const h = React.createElement;
   const actionLabel = module === "ai" ? "İstemci araçları" : "Politika atamaları";
-  return function InventoryPage() {
+  return function InventoryPage({ onlineOnly = false, clearStatus } = {}) {
     const [data, setData] = React.useState(null);
     const [error, setError] = React.useState("");
     const [view, setView] = React.useState("inventory");
@@ -53,21 +68,25 @@ export function createInventoryPage(React, Layout, Workspace, module, Icon) {
     }, [revision]);
     async function verify(rows) {
       const current = await loadDeviceInventory(module);
-      const ready = recipients(current);
+      const ready = recipients(current, onlineOnly);
       const matches = rows.map(row => ready.find(item => sameDevice(item, row)));
       if (current.moduleError || matches.some(row => !row)) {
         reload();
-        throw new Error(current.moduleError || "İstemcinin modül bağlantısı değişti. Listeyi yenileyin.");
+        const message = onlineOnly
+          ? "İstemcinin bağlantı durumu veya modül ataması değişti."
+          : "İstemcinin modül bağlantısı değişti.";
+        throw new Error(current.moduleError || message);
       }
       return matches;
     }
     const devices = data?.devices || [];
     const history = data?.history || [];
-    const rows = recipients(data);
+    const rows = recipients(data, onlineOnly);
     const terms = searchable(query).trim().split(/\s+/).filter(Boolean);
     const shown = devices.filter(({device}) => {
-      const info = device.inventory || {};
-      const value = searchable([device.name,device.id,info.hostname,info.ip_address,info.mac_address,info.os_version].join(" "));
+      if (onlineOnly && !device.online) return false;
+      const info = inventoryFields(device);
+      const value = searchable([device.name,device.id,info.hostname,info.ip,info.mac,info.os].join(" "));
       return terms.every(term => value.includes(term));
     });
     function connection(item) {
@@ -91,34 +110,35 @@ export function createInventoryPage(React, Layout, Workspace, module, Icon) {
       !error && !data && h("p",{role:"status",className:"inventory-note"},"İstemciler yükleniyor…"),
       data && view === "inventory" && h("section",{className:"pm-card inventory-box"},
         h("div",{className:"inventory-tools"},
-          h("h2",null,"Kayıtlı istemciler",h("span",null,shown.length)),
+          h("h2",null,onlineOnly ? "Çevrimiçi istemciler" : "Kayıtlı istemciler",h("span",null,shown.length)),
+          onlineOnly && h("button",{type:"button",className:"pm-button","data-tone":"neutral",onClick:clearStatus},"Tüm istemcileri göster"),
           h("input",{type:"search","aria-label":"İstemci ara",placeholder:"İstemci ara",value:query,onChange:e=>setQuery(e.target.value)})
         ),
         shown.length ? h("div",{className:"inventory-scroll",role:"region","aria-label":"İstemci envanteri",tabIndex:0},
-          h("table",{className:"inventory-table","aria-label":"Kayıtlı istemciler"},
-            h("thead",null,h("tr",null,...["İstemci","Ağ adresleri","Bağlantı","Son görülme","Modül"].map(t=>h("th",{key:t,scope:"col"},t)))),
-            h("tbody",null,...shown.map(item=>{
+          h("table",{className:"inventory-table",role:"table","aria-label":"Kayıtlı istemciler"},
+            h("thead",{role:"rowgroup"},h("tr",{role:"row"},...columns.map(t=>h("th",{key:t,role:"columnheader",scope:"col"},t)))),
+            h("tbody",{role:"rowgroup"},...shown.map(item=>{
               const {device} = item;
-              const info = device.inventory || {};
-              return h("tr",{key:device.id},
-                h("td",null,h("strong",null,device.name || info.hostname || device.id),h("small",null,device.id), (info.os_version || info.os) && h("small",null,info.os_version || info.os)),
-                h("td",null,info.ip_address || "—",h("small",null,info.mac_address || "")),
-                h("td",null,h("span",{className:"inventory-state","data-online":Boolean(device.online)},device.online?"Çevrimiçi":"Çevrimdışı")),
-                h("td",null,seen(device.last_seen)),
-                h("td",null,connection(item))
+              const info = inventoryFields(device);
+              return h("tr",{key:device.id,role:"row"},
+                h("td",{role:"cell","data-label":columns[0]},h("strong",null,device.name || info.hostname || device.id),h("small",null,device.id), info.os && h("small",null,info.os)),
+                h("td",{role:"cell","data-label":columns[1]},info.ip || "—",info.mac && h("small",null,info.mac)),
+                h("td",{role:"cell","data-label":columns[2]},h("span",{className:"inventory-state","data-online":Boolean(device.online)},device.online?"Çevrimiçi":"Çevrimdışı")),
+                h("td",{role:"cell","data-label":columns[3]},seen(device.last_seen)),
+                h("td",{role:"cell","data-label":columns[4]},connection(item))
               );
             }))
           )
-        ) : h("p",{className:"inventory-note",role:"status"},query?"Aramaya uygun istemci bulunamadı.":"Henüz kayıtlı istemci yok.")
+        ) : h("p",{className:"inventory-note",role:"status"},query?"Aramaya uygun istemci bulunamadı.":onlineOnly?"Çevrimiçi istemci yok.":"Henüz kayıtlı istemci yok.")
       ),
-      data && view === "inventory" && history.length > 0 && h("details",{className:"pm-card inventory-box inventory-history"},
+      data && view === "inventory" && !onlineOnly && history.length > 0 && h("details",{className:"pm-card inventory-box inventory-history"},
         h("summary",null,"Eski modül kayıtları ("+history.length+")"),
         h("ul",null,...history.map(record=>h("li",{key:record.id},
           h("strong",null,record.hostname || record.uuid || "Adsız istemci"),h("small",null,record.uuid),h("small",null,seen(record.last_seen)))))
       ),
       data && !data.moduleError && view === "actions" && (rows.length ?
         h(Workspace,{records:rows,reload,verify}) :
-        h("p",{role:"status",className:"inventory-note"},"Bu modüle bağlı istemci yok."))
+        h("p",{role:"status",className:"inventory-note"},onlineOnly?"Modüle bağlı çevrimiçi istemci yok.":"Bu modüle bağlı istemci yok."))
     ));
   };
 }

@@ -217,9 +217,9 @@
         }, [mixed]);
         return h("input", { ...props, type: "checkbox", ref, checked });
       }
-      const { canAssignPolicy } = require(81011);
+
       const Inventory = React.lazy(() =>
-        import("/ui/istemci-envanteri-64964e200e3cd04d.js").then(({ createInventoryPage }) => ({
+        import("/ui/istemci-envanteri-bed80ae8df125015.js").then(({ createInventoryPage }) => ({
           default: createInventoryPage(React, Layout, ClientsPage, "policy", require(81011).Icon),
         })),
       );
@@ -253,29 +253,25 @@
             ]),
         );
         const chosen = rows.filter((row) => selected.has(String(row.id)));
-        const inherited = new Set(
-          chosen.flatMap((row) =>
-            (row.policies || []).map((p) => String(p.id)),
-          ),
-        );
-        const checked = draft ?? inherited;
-        const byId = new Map(available.map(policy => [String(policy.id), policy]));
-        function wantedFor(row) {
-          const own = new Set((row.policies || []).map(policy => String(policy.id)));
-          return Array.from(checked).filter(id => {
-            const policy = byId.get(id);
-            return policy ? canAssignPolicy(policy, own) : own.has(id);
-          });
+        const counts = new Map();
+        const ownIds = row => (row.policies || []).map(policy => Number(policy.id));
+        for (const row of chosen) {
+          for (const id of ownIds(row)) counts.set(id, (counts.get(id) || 0) + 1);
         }
-        const changedTargets = chosen.filter((row) => {
-          const own = new Set(
-            (row.policies || []).map((policy) => String(policy.id)),
-          );
-          const wanted = wantedFor(row);
-          return (
-            own.size !== wanted.length || wanted.some((id) => !own.has(id))
-          );
+        const checked = id => draft?.[id] ?? (chosen.length > 0 && counts.get(id) === chosen.length);
+        const mixed = id => draft?.[id] == null && counts.has(id) && counts.get(id) < chosen.length;
+        const changedTargets = chosen.filter(row => {
+          const own = new Set(ownIds(row));
+          return Object.entries(draft || {}).some(([id, on]) => own.has(Number(id)) !== on);
         });
+        function wantedFor(row) {
+          const desired = new Set(ownIds(row));
+          for (const [id, on] of Object.entries(draft || {})) {
+            if (on) desired.add(Number(id));
+            else desired.delete(Number(id));
+          }
+          return Array.from(desired);
+        }
         const visiblePolicies = available.filter((item) =>
           matches(policyQuery, [
             item.name,
@@ -298,17 +294,27 @@
           setDraft(null);
           setOutcome(null);
         }
-        function changePolicy(id, active) {
-          if (active && !canAssignPolicy(byId.get(String(id)), inherited)) return;
-          const next = new Set(checked);
-          if (active) next.add(String(id));
-          else next.delete(String(id));
-          setDraft(next);
+        function changePolicy(item, active) {
+          const id = item.id;
+          setDraft(old => {
+            const next = { ...old };
+            const count = counts.get(id) || 0;
+            if (active && (item.agent_supported === false || item.assignment_warning)) {
+              if (mixed(id)) next[id] = false;
+              else delete next[id];
+            } else if ((active && count === chosen.length) || (!active && !count)) {
+              delete next[id];
+            } else {
+              next[id] = active;
+            }
+            return next;
+          });
           setOutcome(null);
         }
         async function save() {
           if (saving || !changedTargets.length) return;
           const failed = [];
+          const reasons = new Set();
           setSaving(true);
           setOutcome(null);
           try {
@@ -330,10 +336,11 @@
               await request(
                 "/client/clients/" + encodeURIComponent(row.id) + "/",
                 "PATCH",
-                { policy_ids: wantedFor(row).map(Number) },
+                { policy_ids: wantedFor(row), expected_policy_ids: ownIds(row) },
               );
             } catch (problem) {
               failed.push(row);
+              if (problem.message) reasons.add(problem.message);
             }
           }
           const count = changedTargets.length - failed.length;
@@ -344,7 +351,7 @@
                 (count ? count + " istemci güncellendi. " : "") +
                 "Güncellenemeyen istemciler: " +
                 failed.map((row) => row.hostname || row.uuid).join(", ") +
-                ". Yeniden deneyebilirsiniz.",
+                ". " + Array.from(reasons).join(" "),
             });
             setSelected(new Set(failed.map((row) => String(row.id))));
           } else {
@@ -569,9 +576,9 @@
                           React.Fragment,
                           null,
                           h("strong", null, chosen.length + " istemci"),
-                          " için ",
-                          h("strong", null, checked.size + " politika"),
-                          " seçili.",
+                          changedTargets.length
+                            ? " seçili. " + changedTargets.length + " istemcide değişiklik var."
+                            : " seçili.",
                         )
                       : "Atama yapmak için listeden en az bir istemci seçin.",
                   ),
@@ -605,17 +612,18 @@
                       h(
                         "label",
                         { key: item.id, className: "pcy-policy-choice" },
-                        h("input", {
-                          type: "checkbox",
-                          checked: checked.has(String(item.id)),
-                          disabled: !canAssignPolicy(item, inherited),
-                          onChange: (e) =>
-                            changePolicy(item.id, e.target.checked),
+                        h(CheckAll, {
+                          checked: checked(item.id),
+                          mixed: mixed(item.id),
+                          disabled: (item.agent_supported === false || !!item.assignment_warning) && !counts.has(item.id),
+                          onChange: e => changePolicy(item, e.target.checked),
                         }),
                         h(
                           "span",
                           { className: "pcy-lines" },
                           h("strong", null, item.name),
+                          item.assignment_warning && h("small", null, item.assignment_warning),
+                          mixed(item.id) && h("small", null, counts.get(item.id) + " / " + chosen.length + " istemcide atanmış"),
                           item.agent_supported === false && h("small", null, "Bu ajan sürümü desteklemiyor."),
                           item.description &&
                             h("small", null, item.description),
@@ -639,7 +647,7 @@
                   h(
                     "p",
                     { className: "pcy-assignment-note" },
-                    "Kaydettiğiniz liste, seçili istemcilerin mevcut politika atamalarının yerini alır.",
+                    "Yalnızca değiştirdiğiniz politikalar seçili istemcilere uygulanır.",
                   ),
                   outcome &&
                     h(

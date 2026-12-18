@@ -296,48 +296,286 @@
           h("use", { href: "/ui/ikonlar.svg#" + name }),
         );
       }
+      function protectHistory(message) {
+        const url = new URL(location.href);
+        const state = history.state;
+        const position = window.navigation?.currentEntry?.index;
+        const router = require(9099).default;
+        let restoring = false;
+        let timer;
+        function guard(event) {
+          event.preventDefault();
+          event.returnValue = "";
+        }
+        function leave(event) {
+          let href = event.detail?.url;
+          if (event.type === "click") {
+            const link = event.target.closest?.("a[href]");
+            if (!link || event.button !== 0 || event.ctrlKey || event.altKey ||
+                event.metaKey || event.shiftKey || link.hasAttribute("download") ||
+                (link.target && link.target !== "_self")) return;
+            href = link.href;
+          }
+          if (!href || event.defaultPrevented) return;
+          const next = new URL(href, url);
+          if (next.origin !== url.origin || next.pathname === url.pathname) return;
+          if (!window.confirm(message)) {
+            event.preventDefault();
+            event.stopPropagation();
+            return;
+          }
+          window.removeEventListener("beforeunload", guard);
+          clearTimeout(timer);
+          timer = setTimeout(() => window.addEventListener("beforeunload", guard), 500);
+        }
+        function back() {
+          if (restoring && location.href === url.href) {
+            restoring = false;
+            return false;
+          }
+          if (location.pathname === url.pathname || window.confirm(message)) return true;
+          const distance = position - window.navigation?.currentEntry?.index;
+          if (Number.isInteger(distance) && distance) {
+            restoring = true;
+            history.go(distance);
+          } else {
+            history.pushState(state, "", url.href);
+          }
+          return false;
+        }
+        document.addEventListener("click", leave, true);
+        window.addEventListener("pmys-before-route", leave);
+        window.addEventListener("beforeunload", guard);
+        router.beforePopState(back);
+        return () => {
+          clearTimeout(timer);
+          document.removeEventListener("click", leave, { capture: true });
+          window.removeEventListener("pmys-before-route", leave);
+          window.removeEventListener("beforeunload", guard);
+          router.beforePopState(() => true);
+        };
+      }
+      function searchText(text) {
+        return text.toLocaleLowerCase("tr-TR").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replaceAll("ı", "i");
+      }
+      function PageSearch({ installed, canManage, closeNavigation }) {
+        const modal = React.useRef(null);
+        const input = React.useRef(null);
+        const [text, setText] = React.useState("");
+        const [selected, setSelected] = React.useState(0);
+        const router = require(9099).useRouter();
+        const entries = [
+          ["Genel görünüm", "/", "layout-dashboard", "ana sayfa"],
+          ["İstemciler", "/devices/", "monitor", "ajan indir yeni kayıt"],
+          ["Görevler", "/tasks/", "list-checks", "iş kuyruğu"],
+          ["İşlem günlüğü", "/audit/", "scroll-text", "kayıtlar oturum"],
+          ["Model deposu", "/models/", "boxes", "model yönetimi"],
+          ...(canManage ? [
+            ["Sistem ayarları", "/settings/", "settings", "ağ veritabanı LDAP bağlantıları"],
+            ["Modül kurulumu", "/install/", "download", "kurulum servisler"],
+          ] : []),
+        ].map(([title, url, icon, hint]) => ({ title, url, icon, hint, section: "Sistem" }));
+        for (const [id, definition] of Object.entries(modules)) {
+          if (!installed?.some(item => item.id === id && item.installed)) continue;
+          const section = id === "aeks" ? "AEKS" : definition.title;
+          for (const screen of definition.screens) {
+            const extra = { laps: "laps parola şifre", ldap: "ldap kuruluş grup", "ai-generator": "script", "ai-center": "yama asistan" };
+            entries.push({ url: screenUrl(id, screen), icon: screen.icon, id, section,
+              title: screen.label, hint: [screen.key, screen.shortLabel, extra[screen.key], definition.title].filter(Boolean).join(" ") });
+          }
+        }
+        const terms = searchText(text).trim().split(/\s+/).filter(Boolean);
+        const matches = entries.filter(row => {
+          const words = searchText(row.title + " " + row.section + " " + row.hint);
+          return terms.every(term => words.includes(term));
+        }).sort((a, b) => {
+          const rank = row => terms.filter(term => searchText(row.title).includes(term)).length;
+          return rank(b) - rank(a);
+        });
+        const index = Math.min(selected, Math.max(matches.length - 1, 0));
+        const show = () => {
+          if (document.querySelector("dialog[open], [role=dialog][aria-modal=true]")) return;
+          document.querySelectorAll("header details[open]").forEach(menu => { menu.open = false; });
+          setSelected(0);
+          setText("");
+          closeNavigation?.();
+          modal.current.showModal();
+          modal.current.querySelector("#pm-find-list").scrollTop = 0;
+          input.current.focus();
+        };
+        React.useEffect(() => {
+          const shortcut = event => {
+            if ((!event.ctrlKey && !event.metaKey) || event.altKey || event.key.toLowerCase() !== "k") return;
+            if (event.target.closest?.("input, textarea, select, [contenteditable=true]") && !modal.current.open) return;
+            event.preventDefault();
+            if (modal.current.open) modal.current.close();
+            else show();
+          };
+          document.addEventListener("keydown", shortcut);
+          window.addEventListener("pmys-open-search", show);
+          return () => {
+            document.removeEventListener("keydown", shortcut);
+            window.removeEventListener("pmys-open-search", show);
+          };
+        }, []);
+        React.useEffect(() => {
+          if (modal.current?.open) modal.current.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+        }, [index, text]);
+        const visit = url => {
+          if (url !== router.asPath && !window.dispatchEvent(new CustomEvent("pmys-before-route", { cancelable: true, detail: { url } }))) return;
+          modal.current.close();
+          if (url !== router.asPath) router.push(url);
+        };
+        function move(event) {
+          if (event.nativeEvent.isComposing || !matches.length) return;
+          if (event.key === "Enter") visit(matches[index].url);
+          else if (event.key === "ArrowDown") setSelected((index + 1) % matches.length);
+          else if (event.key === "ArrowUp") setSelected((index + matches.length - 1) % matches.length);
+          else return;
+          event.preventDefault();
+        }
+        return h(React.Fragment, null,
+          h("button", { type: "button", className: "pm-find-button", title: "Sayfa ara (Ctrl+K)", "aria-label": "Sayfa ara", "aria-haspopup": "dialog", "aria-keyshortcuts": "Control+K Meta+K", onClick: show },
+            h(Icon, { name: "search", size: 18 })),
+          h("dialog", { ref: modal, className: "pm-finder", "aria-label": "Sayfa ara",
+            onClick: event => { if (event.target === modal.current) modal.current.close(); } },
+            h("div", { className: "pm-find-content" },
+              h("div", { className: "pm-find-box" },
+                h(Icon, { name: "search", size: 19 }),
+                h("input", { ref: input, type: "text", role: "combobox", "aria-label": "Sayfa veya modül adı", autoComplete: "off",
+                  "aria-controls": "pm-find-list", "aria-expanded": true, "aria-autocomplete": "list",
+                  "aria-activedescendant": matches.length ? "pm-route-" + index : undefined, value: text, placeholder: "Sayfa veya modül ara",
+                  onKeyDown: move, onChange: event => { setText(event.target.value); setSelected(0); } }),
+                h("button", { type: "button", "aria-label": "Aramayı kapat", onClick: () => modal.current.close() }, h(Icon, { name: "x", size: 18 }))),
+              h("div", { role: "listbox", id: "pm-find-list", "aria-label": "Sayfalar" },
+                matches.map((row, i) => h("div", { role: "option", key: row.url, id: "pm-route-" + i, "aria-selected": index === i, "data-pm-module": row.id,
+                  onMouseDown: event => event.preventDefault(), onClick: () => visit(row.url) },
+                  h(Icon, { name: row.icon, size: 18 }), h("span", null, row.title), h("small", null, row.section)))),
+              !matches.length && h("p", { role: "status" }, "Eşleşen sayfa bulunamadı."))));
+      }
+      const recordPeriods = [["", "Tüm zamanlar"], ["1", "Son 24 saat"], ["7", "Son 7 gün"], ["30", "Son 30 gün"]];
+      const recordStates = [["", "Tüm durumlar"], ["active", "Devam eden"], ["queued", "Bekliyor"], ["running", "Çalışıyor"], ["succeeded", "Tamamlandı"], ["failed", "Başarısız"], ["cancelled", "İptal edildi"]];
+      const recordGroups = [["", "Tüm işlemler"], ["session", "Oturum ve parola"], ["device", "İstemci işlemleri"], ["task", "Görevler"], ["system", "Sistem ve kurulum"]];
+      function RecordFilters({ history, tasks }) {
+        const { filters, change, count, filtered } = history;
+        const [text, setText] = React.useState(filters.q || "");
+        React.useEffect(() => setText(filters.q || ""), [filters.q]);
+        React.useEffect(() => {
+          const trimmed = text.trim();
+          if (trimmed === (filters.q || "")) return;
+          const timer = setTimeout(() => change({ q: trimmed }), 260);
+          return () => clearTimeout(timer);
+        }, [text, filters]);
+        const select = (key, label, options) =>
+          h("select", { "aria-label": label, value: filters[key] || "",
+            onChange: event => change({ [key]: event.target.value, q: text.trim() }) },
+            options.map(([value, title]) => h("option", { key: value, value }, title)));
+        const placeholder = tasks ? "İstemci adı ara" : "Kullanıcı veya hedef ara";
+        return h("div", { className: "pm-record-tools", role: "search", "aria-label": tasks ? "Görevlerde ara" : "İşlem günlüğünde ara" },
+          h("label", { className: "search-field" },
+            h(Icon, { name: "search", size: 17 }),
+            h("input", { type: "search", maxLength: 120, "aria-label": placeholder, placeholder, value: text,
+              onChange: event => setText(event.target.value) })),
+          tasks ? select("status", "Görev durumu", recordStates) : select("category", "İşlem türü", recordGroups),
+          tasks && select("module", "Modül", [["", "Tüm modüller"], ...Object.entries(modules).map(([key, m]) => [key, key === "aeks" ? "AEKS" : m.title])]),
+          select("days", "Dönem", recordPeriods),
+          (filtered || text) && h("button", { className: "text-button", type: "button", onClick: () => { setText(""); change({}, true); } }, "Temizle"),
+          h("span", { className: "pm-record-total", role: "status" }, Number.isInteger(count) ? count.toLocaleString("tr-TR") + " kayıt" : ""));
+      }
       function useHistoryPage(url, interval = 0) {
-        const [view, setView] = React.useState({page: 1, snapshot: null});
+        const router = require(9099).useRouter();
+        const applied = React.useMemo(() => {
+          const options = new URLSearchParams(router.asPath.split("?")[1]?.split("#")[0] || "");
+          const values = {};
+          const choices = url === "/api/tasks"
+            ? { status: recordStates, module: Object.keys(modules).map(id => [id]) }
+            : { category: recordGroups };
+          for (const [key, list] of Object.entries({ ...choices, days: recordPeriods })) {
+            const value = options.get(key);
+            if (value && list.some(([id]) => id === value)) values[key] = value;
+          }
+          if (options.get("q")?.trim()) values.q = options.get("q").trim().slice(0, 120);
+          return values;
+        }, [url, router.asPath]);
+        const [position, setView] = React.useState(null);
+        const view = React.useMemo(() => position?.filters === applied
+          ? position : { page: 1, snapshot: null, filters: applied }, [position, applied]);
+        const change = (patch, clear) => {
+          const fields = clear ? {} : { ...applied, ...patch };
+          const query = Object.fromEntries(Object.entries(fields).filter(([, value]) => value));
+          router.replace({ pathname: router.pathname, query }, undefined, { shallow: true, scroll: false });
+        };
         const [result, setResult] = React.useState(null);
-        const [error, setError] = React.useState("");
+        const [failure, setFailure] = React.useState(null);
+        const error = failure?.view === view ? failure.message : "";
+        const pageSize = 25;
         const generation = React.useRef(0);
+        const active = React.useRef(null);
         const load = React.useCallback(async () => {
           const id = ++generation.current;
-          const query = new URLSearchParams({page: String(view.page), paged: "true"});
+          active.current?.abort();
+          const controller = new AbortController();
+          active.current = controller;
+          const timeout = setTimeout(() => controller.abort(), 30000);
+          const query = new URLSearchParams({...applied, page: String(view.page), paged: "true", limit: String(pageSize)});
           if (view.snapshot !== null) query.set("snapshot", String(view.snapshot));
           try {
-            const next = await require(2022).FH(url + "?" + query);
+            const next = await require(2022).FH(url + "?" + query, {signal: controller.signal});
+            if (!Array.isArray(next?.items) || next.page !== view.page ||
+                !Number.isSafeInteger(next.snapshot) || next.snapshot < 0 ||
+                typeof next.has_next !== "boolean" || next.items.some(row => !row?.id)) {
+              throw Error("Kayıt listesi doğrulanamadı.");
+            }
             if (id === generation.current) {
-              setResult(next);
-              setError("");
+              setFailure(null);
+              if (!next.items.length && view.page > 1 && Number.isSafeInteger(next.total)) {
+                const page = Math.max(1, Math.ceil(next.total / pageSize));
+                if (page < view.page) {
+                  setResult(null);
+                  setView({ page, snapshot: page === 1 ? null : next.snapshot, filters: applied });
+                  return;
+                }
+              }
+              setResult({ ...next, view });
             }
           } catch (reason) {
-            if (id === generation.current) setError(reason.message);
+            if (id === generation.current) {
+              setFailure({ view, message: controller.signal.aborted ? "Sunucu zamanında yanıt vermedi." : reason.message });
+            }
+          } finally {
+            clearTimeout(timeout);
+            if (active.current === controller) active.current = null;
           }
         }, [url, view]);
         React.useEffect(() => {
           load();
-          const timer = interval ? setInterval(load, interval) : null;
+          const timer = interval ? setInterval(() => {
+            if (!active.current && !document.hidden) load();
+          }, interval) : null;
           return () => {
             ++generation.current;
+            active.current?.abort();
             clearInterval(timer);
           };
         }, [load, interval]);
         function move(page, latest = false) {
-          if (!result || page < 1) return;
+          if ((!result && !error) || page < 1) return;
           ++generation.current;
           setResult(null);
-          setError("");
-          setView({page, snapshot: latest ? null : result.snapshot});
+          setFailure(null);
+          setView({page, snapshot: latest ? null : result?.snapshot ?? view.snapshot, filters: applied});
+          document.querySelector(".pm-record-tools")?.scrollIntoView({ block: "start" });
         }
-        return {rows: result?.items || null, error, setError, load, page: view.page, hasNext: result?.has_next, anchored: view.snapshot !== null, move};
+        const visible = result?.view === view ? result : null;
+        return {rows: visible?.items || null, error, load, page: view.page, hasNext: visible?.has_next,
+          anchored: view.snapshot !== null, move, count: visible?.total, filters: applied, filtered: Object.keys(applied).length > 0, change};
       }
       function HistoryPager({history}) {
         const {rows, page, hasNext, move} = history;
         if (page === 1 && !hasNext && !history.anchored) return null;
         return h("nav", {className: "record-pagination", "aria-label": "Kayıt sayfaları"},
-          history.anchored && h("button", {type:"button", className:"text-button", disabled:!rows, onClick:()=>move(1, true)}, "En yeni kayıtlar"),
-          h("button", {type:"button", className:"text-button", disabled:page <= 1 || !rows, onClick:()=>move(page - 1)}, "Önceki"),
+          history.anchored && h("button", {type:"button", className:"text-button", disabled:!rows && !history.error, onClick:()=>move(1, true)}, "En yeni kayıtlar"),
+          h("button", {type:"button", className:"text-button", disabled:page <= 1 || (!rows && !history.error), onClick:()=>move(page - 1)}, "Önceki"),
           h("span", {"aria-live":"polite"}, "Sayfa " + page),
           h("button", {type:"button", className:"text-button", disabled:!hasNext, onClick:()=>move(page + 1)}, "Sonraki"));
       }
@@ -350,8 +588,8 @@
         return h("section",{className:"pm-error-page", "aria-labelledby":"pm-error-title"},
           h(Icon,{name:missing?"search-x":"circle-alert", size:28}),
           h("p",{className:"pm-error-code"},"Hata "+statusCode),
-          h("h1",{id:"pm-error-title"},missing?"Sayfa bulunamadı":"Sayfa açılamadı"),
-          h("p",null,missing?"Bu adreste bir sayfa yok.":"Sayfa yüklenirken bir sorun oluştu."),
+          h("h1",{id:"pm-error-title"},missing?"Sayfa bulunamadı":statusCode===403?"Erişim yetkiniz yok":"Sayfa açılamadı"),
+          h("p",null,missing?"Bu adreste bir sayfa yok.":statusCode===403?"Bu sayfa yalnızca sistem yöneticilerine açıktır.":"Sayfa yüklenirken bir sorun oluştu."),
           h(Link,{href:"/",className:"pm-button","data-tone":"primary"},h(Icon,{name:"arrow-left",size:16}),"Ana sayfaya dön"));
       }
       const overviewLinks = {
@@ -439,13 +677,55 @@
           ),
         );
       }
+      function watchEmbeddedTables(doc) {
+        for (const field of doc.querySelectorAll('input[name="q"], input[data-pm-filter]')) {
+          const hint = field.placeholder;
+          if (!hint || hint.length < 26) continue;
+          if (!field.title) field.title = hint;
+          const label = field.getAttribute("aria-label");
+          if (hint.startsWith("Cihaz adı, IP")) field.placeholder = "Cihaz, IP veya MAC";
+          else if (label === "Ajan ara") field.placeholder = "Ajan veya kullanıcı ara";
+        }
+        function describe(table) {
+          const heads = table.tHead?.rows;
+          if (!heads || heads.length !== 1 || !table.closest(".table-responsive")) return;
+          const labels = Array.from(heads[0].cells, cell =>
+            cell.textContent.replace(/\s+/g, " ").trim()
+          );
+          if (labels.length < 3 || labels.some(label => !label)) return;
+          table.setAttribute("data-pm-records", "");
+          for (const body of table.tBodies) {
+            for (const row of body.rows) {
+              if (row.cells.length !== labels.length) continue;
+              for (const cell of row.cells) {
+                const label = labels[cell.cellIndex];
+                if (cell.dataset.pmLabel !== label) cell.dataset.pmLabel = label;
+              }
+            }
+          }
+        }
+        doc.querySelectorAll(".table-responsive table").forEach(describe);
+        const observer = new MutationObserver(changes => {
+          const affected = new Set();
+          for (const change of changes) {
+            const table = change.target.closest?.("table");
+            if (table && change.target.matches("table, thead, tbody, tr, th")) affected.add(table);
+            for (const node of change.addedNodes) {
+              if (node.nodeType !== 1) continue;
+              if (node.matches("table")) affected.add(node);
+              node.querySelectorAll("table").forEach(item => affected.add(item));
+            }
+          }
+          affected.forEach(describe);
+        });
+        observer.observe(doc.body, { subtree: true, childList: true });
+        return () => observer.disconnect();
+      }
       function EmbeddedWorkspace({ id, screen }) {
         const router = require(9099).useRouter();
-        const cleanup = React.useRef(null);
-        React.useEffect(() => () => cleanup.current?.(), []);
         function filterKey(target) {
           if (id !== "compliance") return "";
-          if (target.key === "kvkk") return "id";
+          if (target.key === "kvkk" || target.key === "rekabet") return "id";
           if (target.key === "gunlukler") return "page";
           return "";
         }
@@ -461,11 +741,46 @@
         const filter = filterValue(screen, router.query[filterKey(screen)]);
         const source =
           "/apps/" + id + "/" + screen.path + (filter ? "?" + filter : "");
+        return h(EmbeddedDocument, { key: source, id, screen, source, filter, filterKey, filterValue, router });
+      }
+      function EmbeddedDocument({ id, screen, source, filter, filterKey, filterValue, router }) {
+        const cleanup = React.useRef(null);
+        const [attempt, setAttempt] = React.useState(0);
+        const [state, setState] = React.useState("loading");
+        React.useEffect(() => () => cleanup.current?.(), []);
+        React.useEffect(() => {
+          if (state !== "loading") return;
+          const timer = setTimeout(() => setState("slow"), 18000);
+          return () => clearTimeout(timer);
+        }, [state, attempt]);
+        function retry() {
+          cleanup.current?.();
+          setState("loading");
+          setAttempt(value => value + 1);
+        }
+        async function unavailable(frame, doc) {
+          const code = doc?.defaultView?.performance.getEntriesByType("navigation")[0]?.responseStatus;
+          if (!code || code === 401) {
+            const session = await fetch("/api/auth/me", {
+              cache: "no-store", credentials: "same-origin", signal: AbortSignal.timeout(5000),
+            }).catch(() => null);
+            if (!frame.isConnected || frame.contentDocument !== doc) return;
+            if (session?.status === 401) {
+              window.dispatchEvent(new Event("pmys-session-expired"));
+              return;
+            }
+          }
+          setState(code === 403 ? "forbidden" : "failed");
+        }
         function loaded(event) {
           cleanup.current?.();
           const frame = event.currentTarget,
             doc = frame.contentDocument;
-          if (!doc?.body || !doc.body.classList.contains("pm-embed")) return;
+          if (!doc?.body?.classList.contains("pm-embed")) {
+            unavailable(frame, doc);
+            return;
+          }
+          setState("ready");
           let animation = 0;
           function fit() {
             cancelAnimationFrame(animation);
@@ -540,6 +855,7 @@
               screenUrl(id, target) + (nextFilter ? "&" + nextFilter : ""),
             );
           }
+          const stopTables = watchEmbeddedTables(doc);
           const sizeObserver = new ResizeObserver(fit);
           sizeObserver.observe(doc.body);
           const overlayObserver = new MutationObserver(fit);
@@ -553,6 +869,7 @@
           fit();
           cleanup.current = () => {
             cancelAnimationFrame(animation);
+            stopTables();
             sizeObserver.disconnect();
             overlayObserver.disconnect();
             doc.removeEventListener("click", follow);
@@ -560,15 +877,27 @@
             cleanup.current = null;
           };
         }
+        const busy = state === "loading" || state === "slow";
+        const messages = {
+          slow: "Sayfanın açılması beklenenden uzun sürüyor.",
+          failed: "Sayfa yüklenemedi. Bağlantınızı kontrol edip yeniden deneyin.",
+          forbidden: "Bu sayfayı görüntüleme yetkiniz yok.",
+        };
         return h(
           "section",
           { className: "pm-card pm-frame-panel", "aria-label": screen.label },
           h(SectionNavigation, { id, screen }),
-          h("iframe", {
+          messages[state] && h("div", { className: "pm-frame-notice", role: "alert" },
+            h(Icon, { name: "circle-alert", size: 20 }),
+            h("p", null, messages[state]),
+            state !== "forbidden" && h("button", { type: "button", className: "button", onClick: retry }, "Yeniden dene")),
+          state === "loading" && h("div", { role: "status", className: "pm-frame-loading" }, "Sayfa yükleniyor…"),
+          (busy || state === "ready") && h("iframe", {
             className: "module-frame pm-auto-frame",
             title: screen.label,
-            key: source,
+            key: attempt,
             src: source,
+            "aria-busy": busy,
             onLoad: loaded,
           }),
         );
@@ -756,8 +1085,11 @@
         canAssignPolicy: () => canAssignPolicy,
         Icon: () => Icon,
         ControlHeading: () => ControlHeading,
+        protectHistory: () => protectHistory,
         useHistoryPage: () => useHistoryPage,
         HistoryPager: () => HistoryPager,
+        RecordFilters: () => RecordFilters,
+        PageSearch: () => PageSearch,
         ErrorScreen: () => ErrorScreen,
         OverviewTools: () => OverviewTools,
         EmbeddedWorkspace: () => EmbeddedWorkspace,
@@ -4997,6 +5329,7 @@
       var Z = r(2022);
       const {
         modules: Q,
+        PageSearch,
         Icon: ModuleIcon,
         ErrorScreen,
         ModuleNavigation,
@@ -5005,6 +5338,7 @@
       function PardusGreeter({ configured, pending, error, onSubmit, siteName }) {
         const h = s.createElement;
         const [passwordVisible, setPasswordVisible] = s.useState(false);
+        const [caps, setCaps] = s.useState(false);
         const title = configured ? "Oturum aç" : "Yönetici hesabı oluştur";
 
         function field(id, label, options) {
@@ -5076,14 +5410,17 @@
                 !configured &&
                   field("greeter-token", "Kurulum anahtarı", {
                     name: "setup_token",
+                    autoFocus: true,
                     type: "password",
                     autoComplete: "off",
                     spellCheck: false,
                   }),
                 field("greeter-user", "Kullanıcı adı", {
                   name: "username",
+                  autoFocus: configured,
                   type: "text",
                   minLength: 3,
+                  maxLength: 64,
                   autoComplete: "username",
                   autoCapitalize: "none",
                   spellCheck: false,
@@ -5099,7 +5436,11 @@
                       id: "greeter-password",
                       name: "password",
                       required: true,
+                      onKeyDown: e => setCaps(e.getModifierState("CapsLock")),
+                      onKeyUp: e => setCaps(e.getModifierState("CapsLock")),
+                      onBlur: () => setCaps(false),
                       minLength: 10,
+                      maxLength: 256,
                       type: passwordVisible ? "text" : "password",
                       spellCheck: false,
                       autoComplete: configured
@@ -5127,6 +5468,7 @@
                       }),
                     ),
                   ),
+                  caps && h("small", { className: "greeter-help", role: "status" }, "Caps Lock açık."),
                   !configured &&
                     h(
                       "small",
@@ -5163,7 +5505,7 @@
       function bindHeaderMenus(header, setMobileOpen) {
         const navigation = header.querySelector(".primary-navigation");
         const toggle = header.querySelector(".menu-toggle");
-        const frame = document.querySelector("main iframe.module-frame");
+        const frameSelector = "main iframe.module-frame";
         let frameDocument;
 
         function dismissOutside(target) {
@@ -5183,12 +5525,21 @@
 
         function handleClick(event) {
           const target = event.target;
+          if (header.contains(target)) attachFrame();
           const link = target.closest?.("a[href]");
           dismissOutside(link && header.contains(link) ? null : target);
         }
 
         function handleKey(event) {
-          if (event.key !== "Escape" || event.defaultPrevented) return;
+          if (event.target.ownerDocument === frameDocument && !event.defaultPrevented &&
+              (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "k" &&
+              !event.target.closest?.("input,textarea,select,[contenteditable=true]") &&
+              !frameDocument?.querySelector("dialog[open],.modal.show,[aria-modal=true]")) {
+            event.preventDefault();
+            window.dispatchEvent(new Event("pmys-open-search"));
+            return;
+          }
+          if (event.key !== "Escape" || event.defaultPrevented || event.target.closest?.("dialog[open]")) return;
           const menu = header.querySelector(
             "details.navigation-dropdown[open]",
           );
@@ -5208,26 +5559,38 @@
           if (event.key === "Tab") dismissOutside(event.target);
         }
 
+        function frameReady(event) {
+          if (event.target.matches?.(frameSelector)) attachFrame();
+        }
+
         function attachFrame() {
-          frameDocument?.removeEventListener("click", handleClick, true);
+          const next = document.querySelector(frameSelector)?.contentDocument;
+          if (frameDocument === next) return;
+          frameDocument?.removeEventListener("click", handleClick, { capture: true });
           frameDocument?.removeEventListener("keydown", handleKey);
-          frameDocument = frame?.contentDocument;
-          frameDocument?.addEventListener("click", handleClick, true);
+          frameDocument = next;
+          frameDocument?.addEventListener("click", handleClick, { capture: true });
           frameDocument?.addEventListener("keydown", handleKey);
         }
 
         dismissOutside(null);
-        document.addEventListener("click", handleClick, true);
+        document.addEventListener("click", handleClick, { capture: true });
         document.addEventListener("keydown", handleKey);
         document.addEventListener("keyup", handleTab);
-        frame?.addEventListener("load", attachFrame);
+        document.addEventListener("load", frameReady, { capture: true });
+        window.addEventListener("blur", attachFrame);
+        const narrow = window.matchMedia?.("(max-width: 980px)");
+        const closeMenus = () => dismissOutside(null);
+        narrow?.addEventListener("change", closeMenus);
         attachFrame();
         return () => {
-          document.removeEventListener("click", handleClick, true);
+          document.removeEventListener("click", handleClick, { capture: true });
           document.removeEventListener("keydown", handleKey);
           document.removeEventListener("keyup", handleTab);
-          frame?.removeEventListener("load", attachFrame);
-          frameDocument?.removeEventListener("click", handleClick, true);
+          document.removeEventListener("load", frameReady, { capture: true });
+          window.removeEventListener("blur", attachFrame);
+          narrow?.removeEventListener("change", closeMenus);
+          frameDocument?.removeEventListener("click", handleClick, { capture: true });
           frameDocument?.removeEventListener("keydown", handleKey);
         };
       }
@@ -5256,61 +5619,125 @@
           window.addEventListener("pmys-site-name", sync);
           return () => window.removeEventListener("pmys-site-name", sync);
         }, []);
-        async function S() {
+        const startup = s.useRef(0);
+        const [startupError, setStartupError] = s.useState("");
+        const [moduleError, setModuleError] = s.useState("");
+        const [refresh, setRefresh] = s.useState(0);
+        const canManage = l?.can_manage_settings === true;
+        const sessionKey = "pmys-session-change";
+        function notifyTabs() {
           try {
-            let e = await (0, Z.FH)("/api/bootstrap");
-            updateSiteName(e.site_name);
-            if ((c(e.configured), e.configured))
-              try {
-                d(await (0, Z.FH)("/api/auth/me"));
-              } catch (e) {
-                d(null);
-              }
-          } catch (e) {
-            b(e.message);
-          }
-          p(!1);
+            localStorage.setItem(sessionKey, String(Date.now()));
+          } catch {}
         }
-        async function P(e) {
-          (e.preventDefault(), b(""), y(!0));
-          let t = new FormData(e.currentTarget),
-            r = {
-              username: String(t.get("username")),
-              password: String(t.get("password")),
-              setup_token: String(t.get("setup_token") || ""),
-            };
+        function account(user) {
+          if (!user || typeof user.username !== "string" || !user.username.trim())
+            throw Error("Oturum bilgileri alınamadı.");
+          return user;
+        }
+        function clearSession(message) {
+          startup.current++;
+          d(null);
+          h(null);
+          b(message);
+          E(false);
+          setModuleError("");
+        }
+        async function S() {
+          const id = ++startup.current;
+          p(true);
+          setStartupError("");
           try {
-            (u ||
-              (await (0, Z.FH)("/api/setup", {
-                method: "POST",
-                body: JSON.stringify(r),
-              })),
-              d(
-                await (0, Z.FH)("/api/auth/login", {
-                  method: "POST",
-                  body: JSON.stringify(r),
-                }),
-              ),
-              c(!0));
-          } catch (e) {
-            b(e.message);
+            const info = await (0, Z.FH)("/api/bootstrap", { signal: AbortSignal.timeout(30000) });
+            if (id !== startup.current) return;
+            if (typeof info?.configured !== "boolean") throw Error("Kurulum bilgileri alınamadı.");
+            updateSiteName(info.site_name);
+            c(info.configured);
+            let user = null;
+            if (info.configured) {
+              try {
+                user = account(await (0, Z.FH)("/api/auth/me", { signal: AbortSignal.timeout(30000) }));
+              } catch (error) {
+                if (error.status !== 401) throw error;
+              }
+            }
+            if (id === startup.current) d(user);
+          } catch (error) {
+            if (id === startup.current) setStartupError(error.message);
+          } finally {
+            if (id === startup.current) p(false);
           }
-          y(!1);
+        }
+        async function P(event) {
+          event.preventDefault();
+          if (v) return;
+          b("");
+          y(true);
+          const form = new FormData(event.currentTarget);
+          const credentials = {
+            username: String(form.get("username")).trim(),
+            password: String(form.get("password")),
+          };
+          try {
+            if (!u) {
+              const setup = await (0, Z.FH)("/api/setup", {
+                method: "POST",
+                signal: AbortSignal.timeout(30000),
+                body: JSON.stringify({ ...credentials, setup_token: String(form.get("setup_token") || "").trim() }),
+              });
+              if (setup?.ok !== true) throw Error("Kurulum sonucu alınamadı. Sayfayı yenileyin.");
+              c(true);
+            }
+            const user = await (0, Z.FH)("/api/auth/login", {
+              method: "POST",
+              signal: AbortSignal.timeout(30000),
+              body: JSON.stringify(credentials),
+            });
+            d(account(user));
+            notifyTabs();
+          } catch (error) {
+            if (!u && error.status === 409) c(true);
+            b(error.message);
+          } finally {
+            y(false);
+          }
+        }
+        async function logout() {
+          if (v) return;
+          y(true);
+          try {
+            const answer = await (0, Z.FH)("/api/auth/logout", {
+              method: "POST",
+              signal: AbortSignal.timeout(30000),
+            });
+            if (answer?.ok !== true) throw Error();
+            clearSession("");
+            notifyTabs();
+          } catch (error) {
+            if (error.status === 401) clearSession("");
+            else b("Oturum kapatılamadı. Bağlantınızı kontrol edip tekrar deneyin.");
+          } finally {
+            y(false);
+          }
         }
         if (
           ((0, s.useEffect)(() => {
             S();
+            const sync = (event) => {
+              if (event.key === sessionKey) window.location.reload();
+            };
+            window.addEventListener("storage", sync);
+            return () => {
+              startup.current++;
+              window.removeEventListener("storage", sync);
+            };
           }, []),
           (0, s.useEffect)(() => {
-            let e = () => {
-              l &&
-                (d(null),
-                b("Oturumunuz sona erdi. Lütfen yeniden giriş yapın."));
+            const expire = () => {
+              if (l) clearSession("Oturumunuz sona erdi. Lütfen yeniden giriş yapın.");
             };
-            return (
-              window.addEventListener("pmys-session-expired", e),
-              () => window.removeEventListener("pmys-session-expired", e)
-            );
+            window.addEventListener("pmys-session-expired", expire);
+            return () => window.removeEventListener("pmys-session-expired", expire);
           }, [l]),
           (0, s.useEffect)(() => {
             if (headerRef.current) return bindHeaderMenus(headerRef.current, E);
@@ -5318,14 +5745,38 @@
           }, [l, f, n.asPath]),
           (0, s.useEffect)(() => {
             if (!l) return;
-            let e = () =>
-              (0, Z.FH)("/api/modules")
-                .then(h)
-                .catch(() => h((previous) => previous ?? []));
-            e();
-            let t = setInterval(e, 15e3);
-            return () => clearInterval(t);
-          }, [l]),
+            let pending = null;
+            let closed = false;
+            async function load() {
+              if (pending || closed) return;
+              pending = new AbortController();
+              const timer = setTimeout(() => pending.abort(), 30000);
+              try {
+                const list = await (0, Z.FH)("/api/modules", { signal: pending.signal });
+                if (!Array.isArray(list) || !list.length ||
+                    list.some(item => !item?.id || typeof item.installed !== "boolean"))
+                  throw Error("Modül bilgileri alınamadı.");
+                if (!closed) {
+                  h(list);
+                  setModuleError("");
+                }
+              } catch (error) {
+                if (!closed) setModuleError("Modül bilgileri güncellenemedi.");
+              } finally {
+                clearTimeout(timer);
+                pending = null;
+              }
+            }
+            load();
+            const timer = setInterval(load, 15000);
+            window.addEventListener("pmys-modules-refresh", load);
+            return () => {
+              window.removeEventListener("pmys-modules-refresh", load);
+              closed = true;
+              pending?.abort();
+              clearInterval(timer);
+            };
+          }, [l, refresh]),
           f)
         )
           return (0, a.jsxs)("div", {
@@ -5335,6 +5786,11 @@
               "Panel açılıyor…",
             ],
           });
+        if (startupError) {
+          return s.createElement("main", { className: "loading-page" },
+            s.createElement("div", { role: "alert", className: "error-box" }, startupError),
+            s.createElement("button", { className: "button primary", onClick: S }, "Yeniden dene"));
+        }
         if (!l) {
           return (0, a.jsx)(PardusGreeter, {
             configured: u,
@@ -5344,6 +5800,7 @@
             siteName,
           });
         }
+        const missingModule = Q[C] && m && !m.some(item => item.id === C && item.installed);
         let _ = Q[C];
         return (0, a.jsxs)("div", {
           className: "app-shell",
@@ -5458,7 +5915,7 @@
                               const installed = m?.find(
                                 (item) => item.id === id,
                               )?.installed;
-                              const needsInstall = m !== null && !installed;
+                              const needsInstall = canManage && installed === false;
                               const label =
                                 {
                                   ai: "Yapay zekâ",
@@ -5499,7 +5956,7 @@
                                   (needsInstall ? " modülünü kur" : ""),
                                 children: content,
                               };
-                              if (m === null)
+                              if (!needsInstall && !installed)
                                 return (0, a.jsx)(
                                   "span",
                                   { ...props, "aria-disabled": true },
@@ -5543,7 +6000,7 @@
                                     "Sistem ayarları",
                                   ],
                                 }),
-                                (0, a.jsxs)(M(), {
+                                canManage && (0, a.jsxs)(M(), {
                                   href: "/install/",
                                   "aria-current": n.pathname === "/install" ? "page" : undefined,
                                   children: [
@@ -5576,6 +6033,7 @@
                     (0, a.jsxs)("div", {
                       className: "navigation-actions",
                       children: [
+                        (0, a.jsx)(PageSearch, { installed: m, canManage, closeNavigation: () => E(false) }),
                         (0, a.jsx)("button", {
                           className: "theme-toggle",
                           "aria-label":
@@ -5616,12 +6074,8 @@
                                   children: l.username,
                                 }),
                                 (0, a.jsxs)("button", {
-                                  onClick: async () => {
-                                    (await (0, Z.FH)("/api/auth/logout", {
-                                      method: "POST",
-                                    }),
-                                      d(null));
-                                  },
+                                  disabled: v,
+                                  onClick: logout,
                                   children: [
                                     (0, a.jsx)(J, { size: 17 }),
                                     "Oturumu kapat",
@@ -5635,13 +6089,34 @@
                     }),
                   ],
                 }),
-                _ && (0, a.jsx)(ModuleNavigation, { id: C, router: n }),
+                _ && !missingModule && (0, a.jsx)(ModuleNavigation, { id: C, router: n }),
               ],
             }),
+            g && s.createElement("div", { className: "error-box", role: "alert" },
+              g, " ", s.createElement("button", { className: "button", disabled: v, onClick: logout }, "Yeniden dene")),
+            moduleError && s.createElement("div", { className: "error-box", role: "alert" },
+              moduleError, " ", s.createElement("button", { className: "button", onClick: () => setRefresh(value => value + 1) }, "Yeniden dene")),
             (0, a.jsx)("main", {
               className: "page-content ".concat(_ ? "module-content" : ""),
               "data-page": n.pathname,
-              children: ["/_error","/404"].includes(n.pathname) ? (0,a.jsx)(ErrorScreen,{statusCode:r.props?.statusCode ?? 404}) : n.pathname === "/models" ? s.cloneElement(r, { canManageModels: l.can_manage_settings === true }) : r,
+              children: ["/_error", "/404"].includes(n.pathname)
+                ? (0, a.jsx)(ErrorScreen, { statusCode: r.props?.statusCode ?? 404 })
+                : !canManage && ["/settings", "/install"].includes(n.pathname)
+                  ? (0, a.jsx)(ErrorScreen, { statusCode: 403 })
+                  : missingModule
+                  ? s.createElement("section", { className: "pm-error-page" },
+                      s.createElement(ModuleIcon, { name: _.icon, size: 24 }),
+                      s.createElement("h1", null, _.title),
+                      s.createElement("p", null, "Bu modül kurulu değil."),
+                      s.createElement(M(), { className: "button primary", href: canManage ? "/install/" : "/" },
+                        canManage ? "Modül kurulumuna git" : "Ana sayfaya dön"))
+                : _ && !m
+                  ? moduleError ? null : s.createElement("p", { role: "status", className: "pm-module-wait" }, "Modül yükleniyor…")
+                : n.pathname === "/models"
+                    ? s.cloneElement(r, { canManageModels: canManage })
+                    : n.pathname === "/"
+                      ? s.cloneElement(r, { modules: m, canManage, moduleError })
+                      : r,
             }),
             (0, a.jsxs)("footer", {
               className: "app-footer",

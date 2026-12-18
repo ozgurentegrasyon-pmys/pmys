@@ -255,6 +255,7 @@
             type: "search",
             "aria-label": label,
             placeholder: label,
+            maxLength: 160,
             value,
             onChange: (e) => onChange(e.target.value),
           }),
@@ -467,6 +468,8 @@
         policy_applied: "Politika uygulandı",
         policy_assigned: "Politika atandı",
         policy_failed: "Politika uygulanamadı",
+        policy_reverted: "Politika geri alındı",
+        policy_revert_failed: "Politika geri alınamadı",
         policy_removed: "Politika kaldırıldı",
         register: "İstemci kaydedildi",
         registered: "İstemci kaydedildi",
@@ -475,7 +478,7 @@
         updated: "İstemci bilgileri güncellendi",
       };
       function actionLabel(code) {
-        return labels[code] || text(code);
+        return Object.hasOwn(labels,code) ? labels[code] : text(code);
       }
       function entry(s, row) {
         const d =
@@ -507,10 +510,12 @@
           ["İstemci", client],
           [
             "İstemci UUID’si",
-            d.client_uuid && d.client_uuid !== client ? d.client_uuid : null,
+            (d.client_uuid || row.client_uuid) !== client ? d.client_uuid || row.client_uuid : null,
           ],
           ["IP adresi", ip],
           ["Politika", policy],
+          ["Politika numarası", d.policy_id],
+          ["Görev", d.task_id],
           ["Politika türü", type],
           ["Açıklama", message],
         ].filter(([, v]) => v != null && v !== "");
@@ -523,6 +528,10 @@
               "client_hostname",
               "client_uuid",
               "policy_name",
+              "policy_id",
+              "task_id",
+              "source",
+              "success",
               "policy_type",
               "ip",
               "ip_address",
@@ -558,90 +567,62 @@
             sessions ||
             text(displayFields.map(([k, v]) => k + "=" + text(v)).join(", ")),
           details: [...details, ...displayFields],
-          match: norm(
-            [
-              code,
-              actionLabel(code),
-              date(row.timestamp || row.created_at),
-              user,
-              client,
-              policy,
-              type,
-              ip,
-              message,
-              ...extra.map(([, v]) => text(v)),
-            ].join(" "),
-          ),
         };
       }
       function Logs() {
-        const router = useRouter(),
-          chosen =
-            sources.find((s) => s.key === router.query.kayit) || sources[0];
-        const [positions, setPositions] = R.useState({}),
-          [record, D] = R.useState(null),
+        const router = useRouter();
+        const chosen = sources.find(source => source.key === router.query.kayit) || sources[0];
+        return h(LogFeed, {key: chosen.key, chosen, router});
+      }
+      function LogFeed({chosen, router}) {
+        const [record, D] = R.useState(null),
           [problem, E] = R.useState(""),
           [query, Q] = R.useState(""),
           [action, F] = R.useState(""),
           [focus, S] = R.useState(null),
           [refresh, Rf] = R.useState(0),
-          [loading, L] = R.useState(false);
-        const page = positions[chosen.key] || 1;
-        R.useEffect(() => {
-          Q("");
-          F("");
-          S(null);
-        }, [chosen.key]);
+          [loading, L] = R.useState(false),
+          [page, setPage] = R.useState(1);
+        const criteria = new URLSearchParams({page: String(page)});
+        if (query.trim()) criteria.set("q", query.trim());
+        if (action) criteria.set("action", action);
+        const path = chosen.url + "?" + criteria;
         R.useEffect(() => {
           if (!router.isReady) return;
           const ctl = new AbortController();
-          let active = true;
           L(true);
           E("");
-          api(chosen.url + "?page=" + page, { signal: ctl.signal })
-            .then((raw) => {
-              if (!active) return;
-              const all = Array.isArray(raw) ? raw : raw.results || [];
-              D({
-                key: chosen.key,
-                page,
-                count: raw.count ?? all.length,
-                rows: all.map((row) => entry(chosen, row)),
-                next: !!raw.next,
-              });
-            })
-            .catch((e) => {
-              if (active) E(e.message);
-            })
-            .finally(() => {
-              if (active) L(false);
-            });
-          return () => {
-            active = false;
-            ctl.abort();
-          };
-        }, [router.isReady, chosen.key, page, refresh]);
-        const current =
-          record?.key === chosen.key && record?.page === page ? record : null;
-        const rows = current?.rows || [],
-          shown = rows.filter(
-            (row) =>
-              (!action || row.code === action) &&
-              row.match.includes(norm(query)),
-          ),
-          options = Array.from(
-            new Set(rows.map((r) => r.code).filter(Boolean)),
-          );
-        const totalPages = current
-          ? Math.max(
-              page,
-              Math.ceil(current.count / 50),
-              current.next ? page + 1 : 1,
-            )
-          : 1;
+          const timer = setTimeout(async () => {
+            try {
+              const raw = await api(path, {signal: ctl.signal});
+              if (ctl.signal.aborted) return;
+              if (!Array.isArray(raw?.results) || !Number.isSafeInteger(raw.count)) throw new Error();
+              if (Number.isSafeInteger(raw.page) && raw.page !== page && raw.page > 0) {
+                setPage(raw.page);
+                return;
+              }
+              const rows = raw.results.map(row => entry(chosen, row));
+              const actions = Array.isArray(raw.actions) ? raw.actions : rows.map(r => r.code);
+              D({path, count:raw.count, rows, actions,
+                 pages: raw.pages || Math.max(1, Math.ceil(raw.count / 50))});
+            } catch (error) {
+              if (!ctl.signal.aborted) {
+                D(null);
+                E("Günlük kayıtları alınamadı.");
+              }
+            } finally {
+              if (!ctl.signal.aborted) L(false);
+            }
+          }, query.trim() ? 220 : 0);
+          return () => { clearTimeout(timer); ctl.abort(); };
+        }, [router.isReady, path, refresh]);
+        const current = record?.path === path ? record : null;
+        const shown = current?.rows || [];
+        const options = Array.from(new Set([...(record?.actions || []), action].filter(Boolean)));
+        const totalPages = current?.pages || 1;
         function switchPage(n) {
-          F("");
-          setPositions((old) => ({ ...old, [chosen.key]: n }));
+          S(null);
+          setPage(n);
         }
         return h(
           "div",
@@ -701,15 +682,15 @@
                 { className: "pr-log-filters" },
                 h(Search, {
                   value: query,
-                  onChange: Q,
-                  label: "Bu sayfada ara",
+                  onChange: value => { setPage(1); Q(value); },
+                  label: "Tüm kayıtlarda ara",
                 }),
                 h(
                   "select",
                   {
                     "aria-label": "Eylem filtresi",
                     value: action,
-                    onChange: (e) => F(e.target.value),
+                    onChange: (e) => { setPage(1); F(e.target.value); },
                   },
                   h("option", { value: "" }, "Tüm eylemler"),
                   options.map((code) =>
@@ -758,7 +739,7 @@
                                 "pr-tag" +
                                 (/failed|disconnected/.test(row.code)
                                   ? " pr-bad"
-                                  : /applied|connected|assigned/.test(row.code)
+                                  : /applied|connected|assigned|reverted/.test(row.code)
                                     ? " pr-good"
                                     : ""),
                             },
@@ -804,7 +785,7 @@
               h(Pager, {
                 page,
                 total: totalPages,
-                count: query || action ? shown.length : current?.count || 0,
+                count: current?.count ?? "—",
                 setPage: switchPage,
               }),
             ),

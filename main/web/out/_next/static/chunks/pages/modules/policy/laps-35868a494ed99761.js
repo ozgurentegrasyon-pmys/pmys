@@ -67,9 +67,16 @@
         w = s(7717);
       async function apiError(response, fallback) {
         try {
-          const value = (await response.json()).detail;
+          const data = await response.json();
+          const value = data.detail || data.non_field_errors?.[0];
           if (typeof value === "string" && value.trim())
             return new Error(value.trim());
+          if (data.name)
+            return new Error(
+              "Politika adını kontrol edin. Aynı adla başka bir politika kayıtlı olabilir.",
+            );
+          if (data.account_name_override)
+            return new Error("Atama için geçerli bir yerel hesap adı girin.");
         } catch {}
         return new Error(fallback + " (HTTP " + response.status + ").");
       }
@@ -121,7 +128,8 @@
             let e = await fetch(
               "".concat(N, "/laps/api/policies/?paginate=false"),
             );
-            return e.ok ? e.json() : [];
+            if (!e.ok) throw await apiError(e, "Parola politikaları alınamadı");
+            return e.json();
           },
           async savePolicy(e) {
             if (e.id) {
@@ -133,7 +141,7 @@
                   body: JSON.stringify(e),
                 },
               );
-              if (!a.ok) throw Error(await a.text());
+              if (!a.ok) throw await apiError(a, "Politika kaydedilemedi");
               return a.json();
             }
             let a = await fetch("".concat(N, "/laps/api/policies/"), {
@@ -141,7 +149,7 @@
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify(e),
             });
-            if (!a.ok) throw Error(await a.text());
+            if (!a.ok) throw await apiError(a, "Politika kaydedilemedi");
             return a.json();
           },
           async deletePolicy(e) {
@@ -149,7 +157,7 @@
               "".concat(N, "/laps/api/policies/").concat(e, "/"),
               { method: "DELETE" },
             );
-            if (!a.ok) throw Error(await a.text());
+            if (!a.ok) throw await apiError(a, "Politika silinemedi");
             return !0;
           },
           async clientAccounts(e) {
@@ -167,7 +175,8 @@
                 .concat(N, "/laps/api/clients/")
                 .concat(encodeURIComponent(e), "/effective-policy/"),
               s = await fetch(a);
-            return s.ok ? s.json() : null;
+            if (!s.ok) throw await apiError(s, "Politika bilgisi alınamadı");
+            return s.json();
           },
           async createAssignment(e) {
             let a = await fetch("".concat(N, "/laps/api/assignments/"), {
@@ -175,19 +184,20 @@
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify(e),
             });
-            if (!a.ok) throw Error(await a.text());
+            if (!a.ok) throw await apiError(a, "Atama kaydedilemedi");
             return a.json();
           },
           async listAssignments() {
             let e = await fetch("".concat(N, "/laps/api/assignments/list/"));
-            return e.ok ? e.json() : [];
+            if (!e.ok) throw await apiError(e, "Atamalar alınamadı");
+            return e.json();
           },
           async deleteAssignment(e) {
             let a = await fetch(
               "".concat(N, "/laps/api/assignments/").concat(e, "/"),
               { method: "DELETE" },
             );
-            if (!a.ok) throw Error(await a.text());
+            if (!a.ok) throw await apiError(a, "Atama silinemedi");
             return !0;
           },
           async listLogs(e) {
@@ -200,7 +210,7 @@
               null != t && String(t).length && a.searchParams.set(s, String(t));
             });
             let s = await fetch(a.toString());
-            if (!s.ok) throw Error(await s.text());
+            if (!s.ok) throw await apiError(s, "Erişim kayıtları alınamadı");
             return s.json();
           },
           async createGrant(payload) {
@@ -250,16 +260,28 @@
         let [e, a] = (0, i.useState)("clients"),
           [s, l] = (0, i.useState)([]),
           [n, o] = (0, i.useState)(!1);
+        const [failed, setFailed] = i.useState("");
+        const latest = i.useRef(0);
+        async function fetchPolicies() {
+          const request = ++latest.current;
+          o(true);
+          try {
+            const rows = await S.listPolicies();
+            if (request !== latest.current) return;
+            if (!Array.isArray(rows))
+              throw Error("Politika listesi okunamadı.");
+            l(rows);
+            setFailed("");
+          } catch (error) {
+            if (request === latest.current)
+              setFailed(error.message || "Politika listesi alınamadı.");
+          } finally {
+            if (request === latest.current) o(false);
+          }
+        }
         return (
-          (0, i.useEffect)(() => {
-            (async () => {
-              o(!0);
-              try {
-                l(await S.listPolicies());
-              } finally {
-                o(!1);
-              }
-            })();
+          i.useEffect(() => {
+            fetchPolicies();
           }, []),
           (0, t.jsxs)(r.A, {
             children: [
@@ -287,6 +309,20 @@
                       }),
                     ],
                   }),
+                  failed &&
+                    t.jsxs("div", {
+                      role: "alert",
+                      className: "pcy-error",
+                      children: [
+                        failed,
+                        t.jsx("button", {
+                          className: "pm-button",
+                          disabled: n,
+                          onClick: fetchPolicies,
+                          children: "Yeniden dene",
+                        }),
+                      ],
+                    }),
                   (0, t.jsxs)(k.r, {
                     selectedKey: e,
                     onSelectionChange: (e) => a(e),
@@ -310,8 +346,7 @@
                           }),
                           children: (0, t.jsx)(A, {
                             policies: s,
-                            refreshPolicies: async () =>
-                              l(await S.listPolicies()),
+                            refreshPolicies: fetchPolicies,
                           }),
                         },
                         "clients",
@@ -333,7 +368,7 @@
                           children: (0, t.jsx)(z, {
                             policies: s,
                             loading: n,
-                            onChanged: async () => l(await S.listPolicies()),
+                            onChanged: fetchPolicies,
                           }),
                         },
                         "policies",
@@ -431,11 +466,22 @@
           [sending, setSending] = (0, i.useState)(false),
           [notice, setNotice] = (0, i.useState)(""),
           [listError, setListError] = (0, i.useState)("");
+        const [assigning, setAssigning] = i.useState(false);
+        const [detailError, setDetailError] = i.useState("");
+        const detailsId = i.useRef(0);
         const detailClient =
           O && (n.find((client) => client.uuid === O.uuid) || O);
         function storeRows(rows) {
           rowsRef.current = rows;
           k(rows);
+          B((selected) =>
+            Object.fromEntries(
+              Object.entries(selected).filter(
+                ([id, checked]) =>
+                  checked && rows.some((row) => row.uuid === id),
+              ),
+            ),
+          );
         }
         function canReveal(client) {
           return (
@@ -533,30 +579,70 @@
             listRequest.current += 1;
           };
         }, []),
-          (0, i.useEffect)(() => {
-            O &&
-              (async () => {
-                try {
-                  let e = await S.clientAccounts(O.uuid);
-                  I((a) => ({
-                    ...a,
-                    [O.uuid]: Array.isArray(e) ? e : [],
-                  }));
-                } catch (e) {
-                  I((e) => ({ ...e, [O.uuid]: null }));
-                }
-                try {
-                  var e;
-                  let a = await S.clientEffectivePolicy(O.uuid);
-                  (null == a || null == (e = a.policy) ? void 0 : e.id) &&
-                    (W((e) => ({ ...e, [O.uuid]: a.policy.id })),
-                    J((e) => ({ ...e, [O.uuid]: a.source || null })));
-                } catch (e) {}
-              })();
+          i.useEffect(() => {
+            if (O) loadAccount(O.uuid);
+            return () => {
+              detailsId.current++;
+            };
           }, [O]));
+        async function loadAccount(id) {
+          const request = ++detailsId.current;
+          setDetailError("");
+          I((rows) => ({ ...rows, [id]: undefined }));
+          W((rows) => ({ ...rows, [id]: null }));
+          J((rows) => ({ ...rows, [id]: null }));
+          const [account, active] = await Promise.allSettled([
+            S.clientAccounts(id),
+            S.clientEffectivePolicy(id),
+          ]);
+          if (request !== detailsId.current || historyDevice.current !== id)
+            return;
+          I((rows) => ({
+            ...rows,
+            [id]:
+              account.status === "fulfilled" && Array.isArray(account.value)
+                ? account.value
+                : null,
+          }));
+          if (active.status === "fulfilled") {
+            const target = active.value;
+            W((rows) => ({ ...rows, [id]: target?.policy?.id || null }));
+            J((rows) => ({ ...rows, [id]: target || {} }));
+            q(target?.account_name_override || "");
+          } else setDetailError("Geçerli politika alınamadı.");
+        }
+        async function assignPolicy() {
+          const id = O?.uuid;
+          const policy = G[id];
+          if (!id || !policy || assigning) return;
+          setAssigning(true);
+          setNotice("");
+          try {
+            await S.createAssignment({
+              target_type: "client",
+              target_id: id,
+              policy,
+              account_name_override: F.trim(),
+            });
+            await en(true);
+            if (historyDevice.current !== id) return;
+            await Promise.all([loadAccount(id), loadHistory(id)]);
+            if (historyDevice.current === id) setNotice("Atama kaydedildi.");
+          } catch (error) {
+            if (historyDevice.current === id)
+              setNotice(error.message || "Politika atanamadı.");
+          } finally {
+            setAssigning(false);
+          }
+        }
         let ec = (0, i.useMemo)(() => {
-          let e = N.trim().toLowerCase(),
-            a = (a) => !e || (a || "").toLowerCase().includes(e),
+          let e = N.trim().toLocaleLowerCase("tr-TR").replace(/ı/g, "i"),
+            a = (a) =>
+              !e ||
+              (a || "")
+                .toLocaleLowerCase("tr-TR")
+                .replace(/ı/g, "i")
+                .includes(e),
             s = n.filter(
               (e) =>
                 (!A || e.is_active) &&
@@ -580,8 +666,8 @@
             "expires" === V &&
               (s = [...s].sort(
                 (e, a) =>
-                  new Date(e.expires_at || 0).getTime() -
-                  new Date(a.expires_at || 0).getTime(),
+                  new Date(e.expires_at || 8640000000000000).getTime() -
+                  new Date(a.expires_at || 8640000000000000).getTime(),
               )),
             s
           );
@@ -644,7 +730,8 @@
             alert("Parola panoya kopyalanamadı.");
           } finally {
             field.setSelectionRange(start, end);
-            if (previous && previous !== field) previous.focus({ preventScroll: true });
+            if (previous && previous !== field)
+              previous.focus({ preventScroll: true });
           }
         }
         async function confirmReveal() {
@@ -937,7 +1024,8 @@
                       "aria-label": "Parolanın geçerlilik durumu",
                       label: "Parola durumu",
                       selectedKeys: new Set([E]),
-                      onSelectionChange: (e) => L(Array.from(e)[0]),
+                      disallowEmptySelection: true,
+                      onSelectionChange: (e) => L(Array.from(e)[0] || "all"),
                       className: "pcy-filter-control",
                       children: [
                         (0, t.jsx)(y.y, { children: "T\xfcm\xfc" }, "all"),
@@ -959,12 +1047,14 @@
                       "aria-label": "Sıralama",
                       label: "Sırala",
                       selectedKeys: new Set([V]),
-                      onSelectionChange: (e) => Z(Array.from(e)[0]),
+                      disallowEmptySelection: true,
+                      onSelectionChange: (e) =>
+                        Z(Array.from(e)[0] || "hostname"),
                       className: "pcy-filter-control",
                       children: [
                         (0, t.jsx)(
                           y.y,
-                          { children: "Bilgisayar adına göre" },
+                          { children: "Bilgisayar adı" },
                           "hostname",
                         ),
                         (0, t.jsx)(y.y, { children: "Son bağlantı" }, "last"),
@@ -1086,7 +1176,7 @@
                                     ? "bg-emerald-50/10 hover:bg-emerald-50/30 cursor-pointer"
                                     : "bg-rose-50/10 hover:bg-rose-50/30 cursor-pointer",
                                   children: [
-                                    (0, t.jsx)(x.w, {
+                                    (0, t.jsx)(x.w, { "data-field": "Seç",
                                       children: (0, t.jsx)(v.A, {
                                         "aria-label": "se\xe7 ".concat(
                                           e.hostname || e.uuid,
@@ -1097,7 +1187,7 @@
                                         onClick: (e) => e.stopPropagation(),
                                       }),
                                     }),
-                                    (0, t.jsx)(x.w, {
+                                    (0, t.jsx)(x.w, { "data-field": "İstemci",
                                       children: (0, t.jsxs)("div", {
                                         className: "pcy-cell-lines",
                                         children: [
@@ -1123,7 +1213,7 @@
                                         ],
                                       }),
                                     }),
-                                    (0, t.jsx)(x.w, {
+                                    (0, t.jsx)(x.w, { "data-field": "Ağ adresleri",
                                       children: (0, t.jsxs)("div", {
                                         className: "pcy-cell-lines",
                                         children: [
@@ -1138,7 +1228,7 @@
                                         ],
                                       }),
                                     }),
-                                    (0, t.jsx)(x.w, {
+                                    (0, t.jsx)(x.w, { "data-field": "Bağlantı",
                                       children: (0, t.jsxs)("div", {
                                         className: "flex items-center gap-2",
                                         children: [
@@ -1170,7 +1260,7 @@
                                         ],
                                       }),
                                     }),
-                                    (0, t.jsx)(x.w, {
+                                    (0, t.jsx)(x.w, { "data-field": "Parola durumu",
                                       children: (0, t.jsxs)("div", {
                                         className: "pcy-cell-lines",
                                         children: [
@@ -1217,13 +1307,13 @@
                                         ],
                                       }),
                                     }),
-                                    (0, t.jsx)(x.w, {
+                                    (0, t.jsx)(x.w, { "data-field": "Son bağlantı",
                                       children: C(e.last_seen),
                                     }),
-                                    (0, t.jsx)(x.w, {
+                                    (0, t.jsx)(x.w, { "data-field": "Geçerlilik sonu",
                                       children: C(e.expires_at),
                                     }),
-                                    (0, t.jsx)(x.w, {
+                                    (0, t.jsx)(x.w, { "data-field": "İşlemler",
                                       children: (0, t.jsxs)("div", {
                                         className: "flex flex-wrap gap-2",
                                         onClick: (e) => e.stopPropagation(),
@@ -1427,10 +1517,11 @@
                         children: [
                           (0, t.jsx)(g.d, {
                             label: "Bu istemciye politika ata",
-                            items: s,
-                            selectedKeys: new Set([
-                              String(null != (a = G[O.uuid]) ? a : ""),
-                            ]),
+                            isDisabled: assigning || !X[O.uuid],
+                            items: s.filter((row) => !row.disabled),
+                            selectedKeys: new Set(
+                              G[O.uuid] ? [String(G[O.uuid])] : [],
+                            ),
                             onSelectionChange: (e) => {
                               let a = Array.from(e)[0],
                                 s = a ? Number(a) : null;
@@ -1470,55 +1561,34 @@
                           "data-tone": "primary",
                           color: "primary",
                           variant: "solid",
-                          onPress: async () => {
-                            let e = G[O.uuid];
-                            if (!e)
-                              return alert("L\xfctfen bir politika se\xe7in.");
-                            try {
-                              await S.createAssignment({
-                                target_type: "client",
-                                target_id: O.uuid,
-                                policy: e,
-                                account_name_override:
-                                  (null == F ? void 0 : F.trim()) || void 0,
-                              });
-                              try {
-                                let e = await S.clientAccounts(O.uuid);
-                                I((a) => ({
-                                  ...a,
-                                  [O.uuid]: Array.isArray(e) ? e : [],
-                                }));
-                              } catch (e) {}
-                              try {
-                                var a;
-                                let e = await S.clientEffectivePolicy(O.uuid);
-                                (null == e || null == (a = e.policy)
-                                  ? void 0
-                                  : a.id) &&
-                                  (W((a) => ({ ...a, [O.uuid]: e.policy.id })),
-                                  J((a) => ({
-                                    ...a,
-                                    [O.uuid]: e.source || null,
-                                  })));
-                              } catch (e) {}
-                              await loadHistory(O.uuid);
-                              alert("Atama kaydedildi.");
-                            } catch (e) {
-                              alert(
-                                "Politika atanamadı: " +
-                                  ((null == e ? void 0 : e.message) || e),
-                              );
-                            }
-                          },
-                          isDisabled: !G[O.uuid],
+                          onPress: assignPolicy,
+                          isDisabled: assigning || !G[O.uuid] || !X[O.uuid],
                           children: "Ata",
                         }),
                       }),
                       (0, t.jsx)(b.y, { className: "my-4" }),
                       (() => {
-                        let e = G[O.uuid],
-                          a = s.find((a) => a.id === e),
-                          r = X[O.uuid];
+                        const current = X[O.uuid],
+                          a = current?.policy,
+                          r = current?.source;
+                        if (!current)
+                          return detailError
+                            ? t.jsxs("div", {
+                                role: "alert",
+                                className: "pcy-error",
+                                children: [
+                                  detailError,
+                                  t.jsx("button", {
+                                    className: "pm-button",
+                                    onClick: () => loadAccount(O.uuid),
+                                    children: "Yeniden dene",
+                                  }),
+                                ],
+                              })
+                            : t.jsx("p", {
+                                role: "status",
+                                children: "Politika bilgisi yükleniyor…",
+                              });
                         return a
                           ? (0, t.jsxs)("div", {
                               className:
@@ -1527,17 +1597,17 @@
                                 (0, t.jsx)(H, { k: "Politika", v: a.name }),
                                 (0, t.jsx)(H, {
                                   k: "Kaynak",
-                                  v: r
-                                    ? "client" === r
-                                      ? "İstemci"
-                                      : "group" === r
-                                        ? "Grup"
-                                        : "Kuruluş"
-                                    : "—",
+                                  v:
+                                    {
+                                      client: "İstemci",
+                                      group: "Grup",
+                                      org: "Kuruluş",
+                                      default: "Varsayılan",
+                                    }[r] || "—",
                                 }),
                                 (0, t.jsx)(H, {
                                   k: "Hesap",
-                                  v: F || a.account_name,
+                                  v: current.account || a.account_name,
                                 }),
                                 (0, t.jsx)(H, {
                                   k: "Uzunluk",
@@ -1593,13 +1663,13 @@
                                   m.s,
                                   {
                                     children: [
-                                      (0, t.jsx)(x.w, {
+                                      (0, t.jsx)(x.w, { "data-field": "Hesap",
                                         children: e.account_name,
                                       }),
-                                      (0, t.jsxs)(x.w, {
+                                      (0, t.jsxs)(x.w, { "data-field": "Sürüm",
                                         children: ["v", e.version],
                                       }),
-                                      (0, t.jsx)(x.w, {
+                                      (0, t.jsx)(x.w, { "data-field": "Yenileme tarihi",
                                         children: C(e.rotated_at),
                                       }),
                                     ],
@@ -1638,6 +1708,7 @@
                     }),
                     (0, t.jsx)(l.r, {
                       label: "Talep numarası",
+                      maxLength: 120,
                       placeholder: "Ör. INC-12345 (isteğe bağlı)",
                       value: eg,
                       onChange: (e) => ey(e.target.value),
@@ -1674,504 +1745,496 @@
           ],
         });
       }
-      function z(e) {
-        let { policies: a, loading: s, onChanged: r } = e,
-          [v, k] = (0, i.useState)({
-            name: "",
-            description: "",
-            account_name: "Administrator",
-            length: 16,
-            use_upper: !0,
-            use_lower: !0,
-            use_digits: !0,
-            use_symbols: !0,
-            rotation_days: 30,
-            view_ttl_seconds: 15,
-            history_keep: 10,
-            backup_directory: "db",
-            post_auth_action: "none",
-            post_auth_delay_minutes: 0,
-            enforce_max_age: !0,
-            rotate_on_unlock: !1,
-            allow_plaintext_backup: !1,
-            rename_admin: !1,
-            rename_admin_to: "",
-            readers: [],
-            disabled: !1,
+      function emptyPolicy() {
+        return {
+          name: "",
+          description: "",
+          account_name: "Administrator",
+          length: 16,
+          use_upper: true,
+          use_lower: true,
+          use_digits: true,
+          use_symbols: true,
+          rotation_days: 30,
+          view_ttl_seconds: 15,
+          history_keep: 10,
+          backup_directory: "db",
+          post_auth_action: "none",
+          post_auth_delay_minutes: 0,
+          enforce_max_age: true,
+          rotate_on_unlock: false,
+          allow_plaintext_backup: false,
+          rename_admin: false,
+          rename_admin_to: "",
+          readers: [],
+          disabled: false,
+          is_default: false,
+        };
+      }
+      const agentSupportsLocalActions = false;
+      function z({ policies, loading, onChanged }) {
+        const create = i.createElement;
+        const [form, setForm] = i.useState(emptyPolicy);
+        const [readers, setReaders] = i.useState("");
+        const [error, setError] = i.useState("");
+        const [notice, setNotice] = i.useState("");
+        const [busy, setBusy] = i.useState(false);
+        const saving = i.useRef(false);
+        function edit(record) {
+          const data = record || emptyPolicy();
+          setForm({ ...data });
+          setReaders(
+            Array.isArray(data.readers) ? data.readers.join(", ") : "",
+          );
+          setError("");
+          setNotice("");
+        }
+        function change(key, value) {
+          setError("");
+          setNotice("");
+          setForm((row) => {
+            const next = { ...row, [key]: value };
+            if (key === "disabled" && value) next.is_default = false;
+            return next;
           });
-        return (0, t.jsxs)("section", {
-          className: "pcy-laps-editor-grid",
-          children: [
-            (0, t.jsxs)("div", {
-              className: "pm-card pcy-laps-editor",
-              children: [
-                (0, t.jsxs)("div", {
-                  className: "flex items-center justify-between mb-2",
-                  children: [
-                    (0, t.jsx)("h2", {
-                      className: "font-medium",
-                      children: "Parola politikaları",
-                    }),
-                    (0, t.jsxs)(o.T, {
-                      className: "pm-button",
-                      "data-tone": "primary",
-                      size: "sm",
-                      color: "primary",
-                      onPress: () =>
-                        k({
-                          id: void 0,
-                          name: "",
-                          description: "",
-                          account_name: "Administrator",
-                          length: 16,
-                          use_upper: !0,
-                          use_lower: !0,
-                          use_digits: !0,
-                          use_symbols: !0,
-                          rotation_days: 30,
-                          view_ttl_seconds: 15,
-                          history_keep: 10,
-                          backup_directory: "db",
-                          post_auth_action: "none",
-                          post_auth_delay_minutes: 0,
-                          enforce_max_age: !0,
-                          rotate_on_unlock: !1,
-                          allow_plaintext_backup: !1,
-                          rename_admin: !1,
-                          rename_admin_to: "",
-                          readers: [],
-                          disabled: !1,
-                        }),
-                      children: [
-                        (0, t.jsx)(moduleUi.Icon, { name: "plus", size: 16 }),
-                        "Yeni politika",
-                      ],
-                    }),
-                  ],
-                }),
-                (0, t.jsx)(b.y, { className: "my-2" }),
-                s
-                  ? (0, t.jsx)("div", {
-                      className: "py-8 flex justify-center",
-                      children: (0, t.jsx)(f.o, {}),
-                    })
-                  : (0, t.jsxs)(c.j, {
-                      "aria-label": "Parola politikaları",
-                      children: [
-                        (0, t.jsxs)(d.X, {
-                          children: [
-                            (0, t.jsx)(u.e, { children: "Ad" }),
-                            (0, t.jsx)(u.e, { children: "Hesap" }),
-                            (0, t.jsx)(u.e, { children: "Uzunluk" }),
-                            (0, t.jsx)(u.e, { children: "Rotasyon" }),
-                            (0, t.jsx)(u.e, { children: "Durum" }),
-                            (0, t.jsx)(u.e, { children: "İşlem" }),
-                          ],
-                        }),
-                        (0, t.jsx)(h.E, {
-                          children: a.map((e) =>
-                            (0, t.jsxs)(
-                              m.s,
+        }
+        async function save() {
+          if (saving.current) return;
+          const data = {
+            ...form,
+            name: form.name.trim(),
+            account_name: form.account_name.trim(),
+            readers: [
+              ...new Set(
+                readers
+                  .split(",")
+                  .map((v) => v.trim())
+                  .filter(Boolean),
+              ),
+            ],
+          };
+          const problem = checkPolicy(data);
+          if (problem) {
+            setError(problem);
+            return;
+          }
+          saving.current = true;
+          setBusy(true);
+          setError("");
+          setNotice("");
+          try {
+            const saved = await S.savePolicy(data);
+            edit(saved);
+            setNotice("Politika kaydedildi.");
+            await onChanged();
+          } catch (issue) {
+            setError(issue.message || "Politika kaydedilemedi.");
+          } finally {
+            saving.current = false;
+            setBusy(false);
+          }
+        }
+        function checkPolicy(data) {
+          if (!data.name || !data.account_name)
+            return "Politika adını ve hesap adını girin.";
+          const account = agentSupportsLocalActions
+            ? /^[A-Za-z_][A-Za-z0-9_.-]{0,31}\$?$/
+            : /^[A-Za-z_][A-Za-z0-9_.-]{0,31}$/;
+          if (!account.test(data.account_name))
+            return "Geçerli bir yerel hesap adı girin.";
+          if (
+            !Object.keys(data).some(
+              (key) => key.startsWith("use_") && data[key],
+            )
+          )
+            return "En az bir karakter türü seçin.";
+          const minimum = agentSupportsLocalActions ? 8 : 16;
+          for (const [key, label, min, max] of [
+            ["length", "Parola uzunluğu", minimum, 128],
+            ["view_ttl_seconds", "Görüntüleme süresi", 1, 300],
+            ["rotation_days", "Yenileme aralığı", 0, 3650],
+            ["history_keep", "Geçmiş kayıt sayısı", 0, 2147483647],
+            ["post_auth_delay_minutes", "Gecikme", 0, 2147483647],
+          ]) {
+            if (
+              data[key] === "" ||
+              !Number.isInteger(Number(data[key])) ||
+              Number(data[key]) < min ||
+              Number(data[key]) > max
+            )
+              return max === 2147483647
+                ? label + " için sıfır veya daha büyük bir tam sayı girin."
+                : label +
+                    " için " +
+                    min +
+                    " ile " +
+                    max +
+                    " arasında bir tam sayı girin.";
+            data[key] = Number(data[key]);
+          }
+          if (
+            data.rename_admin &&
+            (!account.test(data.rename_admin_to) ||
+              data.rename_admin_to === data.account_name)
+          )
+            return "Yönetici hesabı için farklı ve geçerli bir ad girin.";
+          if (data.readers.some((x) => x.length > 120))
+            return "Kullanıcı adı 120 karakteri aşamaz.";
+        }
+        async function remove(record) {
+          if (
+            saving.current ||
+            !confirm(
+              "“" +
+                record.name +
+                "” politikası ve bu politikaya bağlı atamalar silinsin mi?",
+            )
+          )
+            return;
+          saving.current = true;
+          setBusy(true);
+          setError("");
+          setNotice("");
+          try {
+            await S.deletePolicy(record.id);
+            if (form.id === record.id) edit();
+            setNotice("Politika silindi.");
+            await onChanged();
+          } catch (issue) {
+            setError(issue.message || "Politika silinemedi.");
+          } finally {
+            saving.current = false;
+            setBusy(false);
+          }
+        }
+        const button = (text, handler, tone = "neutral", props = {}) =>
+          create(
+            o.T,
+            {
+              className: "pm-button",
+              "data-tone": tone,
+              type: "button",
+              onPress: handler,
+              isDisabled: busy || loading,
+              ...props,
+            },
+            text,
+          );
+        const text = (key, label, extra = {}) =>
+          create(l.r, {
+            key,
+            label,
+            "aria-label": label,
+            isDisabled: busy,
+            value: String(form[key] ?? ""),
+            onChange: (event) => change(key, event.target.value),
+            ...extra,
+          });
+        const number = (key, label, min, max) =>
+          text(key, label, { type: "number", min, max, step: 1 });
+        const toggle = (key, label, disabled = false) =>
+          create(
+            p.Z,
+            {
+              key,
+              isSelected: !!form[key],
+              isDisabled: busy || disabled,
+              onValueChange: (value) => change(key, value),
+            },
+            label,
+          );
+        const group = (...fields) =>
+          create(
+            "div",
+            { className: "grid grid-cols-1 md:grid-cols-2 gap-3 mb-4" },
+            ...fields,
+          );
+        const title = (value) =>
+          create("h3", { className: "mb-2 font-medium" }, value);
+        const actions = {
+          none: "Yok",
+          logoff: "Oturumu kapat",
+          reboot: "Yeniden başlat",
+          shutdown: "Bilgisayarı kapat",
+        };
+        const supported = agentSupportsLocalActions ? actions : { none: "Yok" };
+        const unsupported =
+          !!form.rotate_on_unlock ||
+          !!form.allow_plaintext_backup ||
+          form.backup_directory !== "db" ||
+          !Object.hasOwn(supported, form.post_auth_action) ||
+          (!agentSupportsLocalActions && form.rename_admin);
+        return create(
+          "section",
+          { className: "pcy-laps-editor-grid" },
+          create(
+            "div",
+            { className: "pm-card pcy-laps-editor" },
+            create(
+              "div",
+              { className: "flex items-center justify-between mb-2" },
+              create("h2", { className: "font-medium" }, "Parola politikaları"),
+              button("Yeni politika", () => edit(), "primary", {
+                startContent: create(moduleUi.Icon, { name: "plus", size: 16 }),
+              }),
+            ),
+            create(b.y, { className: "my-2" }),
+            loading
+              ? create(f.o, { size: "sm" })
+              : create(
+                  c.j,
+                  { "aria-label": "Parola politikaları" },
+                  create(
+                    d.X,
+                    null,
+                    ...[
+                      "Ad",
+                      "Hesap",
+                      "Uzunluk",
+                      "Yenileme",
+                      "Durum",
+                      "İşlem",
+                    ].map((label) => create(u.e, { key: label }, label)),
+                  ),
+                  create(
+                    h.E,
+                    { emptyContent: "Politika yok." },
+                    policies.map((record) =>
+                      create(
+                        m.s,
+                        { key: String(record.id) },
+                        create(
+                          x.w,
+                          { "data-field": "Ad" },
+                          record.name,
+                          record.is_default &&
+                            !record.disabled &&
+                            create(
+                              "div",
+                              { className: "pcy-help" },
+                              "Varsayılan",
+                            ),
+                        ),
+                        create(x.w, { "data-field": "Hesap" }, record.account_name),
+                        create(x.w, { "data-field": "Uzunluk" }, record.length),
+                        create(
+                          x.w,
+                          { "data-field": "Yenileme" },
+                          record.rotation_days
+                            ? record.rotation_days + " gün"
+                            : "Süresiz",
+                        ),
+                        create(
+                          x.w,
+                          { "data-field": "Durum" },
+                          create(
+                            j.R,
+                            {
+                              className: "pcy-chip",
+                              "data-tone": record.disabled
+                                ? "danger"
+                                : "success",
+                              variant: "flat",
+                              size: "sm",
+                            },
+                            record.disabled ? "Devre dışı" : "Etkin",
+                          ),
+                        ),
+                        create(
+                          x.w,
+                          { "data-field": "İşlem" },
+                          create(
+                            "div",
+                            { className: "flex gap-2" },
+                            button("Düzenle", () => edit(record), "neutral", {
+                              size: "sm",
+                            }),
+                            button(
+                              create(moduleUi.Icon, {
+                                name: "trash-2",
+                                size: 18,
+                              }),
+                              () => remove(record),
+                              "danger",
                               {
-                                children: [
-                                  (0, t.jsx)(x.w, { children: e.name }),
-                                  (0, t.jsx)(x.w, { children: e.account_name }),
-                                  (0, t.jsx)(x.w, { children: e.length }),
-                                  (0, t.jsxs)(x.w, {
-                                    children: [e.rotation_days, " g\xfcn"],
-                                  }),
-                                  (0, t.jsx)(x.w, {
-                                    children: e.disabled
-                                      ? (0, t.jsx)(j.R, {
-                                          className: "pcy-chip",
-                                          "data-tone": "danger",
-                                          size: "sm",
-                                          color: "danger",
-                                          variant: "flat",
-                                          children: "Pasif",
-                                        })
-                                      : (0, t.jsx)(j.R, {
-                                          className: "pcy-chip",
-                                          "data-tone": "success",
-                                          size: "sm",
-                                          color: "success",
-                                          variant: "flat",
-                                          children: "Aktif",
-                                        }),
-                                  }),
-                                  (0, t.jsx)(x.w, {
-                                    children: (0, t.jsxs)("div", {
-                                      className: "flex gap-2",
-                                      children: [
-                                        (0, t.jsx)(o.T, {
-                                          className: "pm-button",
-                                          "data-tone": "neutral",
-                                          size: "sm",
-                                          color: "default",
-                                          variant: "bordered",
-                                          onPress: () => k(e),
-                                          children: "D\xfczenle",
-                                        }),
-                                        (0, t.jsx)(o.T, {
-                                          className: "pm-button pm-button-icon",
-                                          "aria-label": "Sil",
-                                          title: "Sil",
-                                          "data-tone": "danger",
-                                          size: "sm",
-                                          color: "danger",
-                                          variant: "bordered",
-                                          onPress: async () => {
-                                            e.id &&
-                                              confirm(
-                                                "'".concat(
-                                                  e.name,
-                                                  "' politikası silinsin mi?",
-                                                ),
-                                              ) &&
-                                              (await S.deletePolicy(e.id),
-                                              await r());
-                                          },
-                                          children: (0, t.jsx)(moduleUi.Icon, {
-                                            name: "trash-2",
-                                            size: 18,
-                                          }),
-                                        }),
-                                      ],
-                                    }),
-                                  }),
-                                ],
+                                size: "sm",
+                                "aria-label": "Sil",
+                                title: "Sil",
+                                className: "pm-button pm-button-icon",
                               },
-                              e.id,
                             ),
                           ),
-                        }),
-                      ],
-                    }),
-                !a.length &&
-                  !s &&
-                  (0, t.jsx)("div", {
-                    className: "text-sm text-gray-500 p-3",
-                    children: "Politika yok.",
-                  }),
-              ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+          ),
+          create(
+            "div",
+            { className: "pm-card pcy-laps-editor" },
+            create(
+              "h2",
+              { className: "font-medium mb-3" },
+              form.id ? "Politikayı düzenle" : "Yeni politika",
+            ),
+            create(b.y, { className: "my-2" }),
+            title("Parola kuralları"),
+            group(
+              text("name", "Ad", { maxLength: 120 }),
+              text("account_name", "Hesap adı", { maxLength: 32 }),
+              number(
+                "length",
+                "Uzunluk",
+                agentSupportsLocalActions ? 8 : 16,
+                128,
+              ),
+              number("rotation_days", "Yenileme aralığı (gün)", 0, 3650),
+              number("view_ttl_seconds", "Görüntüleme süresi (sn)", 1, 300),
+              number("history_keep", "Geçmiş kayıt sayısı", 0, 2147483647),
+            ),
+            group(
+              toggle("use_upper", "Büyük harf"),
+              toggle("use_lower", "Küçük harf"),
+              toggle("use_digits", "Rakam"),
+              toggle("use_symbols", "Sembol"),
+            ),
+            agentSupportsLocalActions && title("Parola yenilendikten sonra"),
+            agentSupportsLocalActions &&
+              group(
+                create(
+                  g.d,
+                  {
+                    label: "Eylem",
+                    isDisabled: busy,
+                    disallowEmptySelection: true,
+                    selectedKeys: new Set([form.post_auth_action]),
+                    onSelectionChange: (keys) =>
+                      change("post_auth_action", Array.from(keys)[0] || "none"),
+                  },
+                  Object.entries(actions).map(([key, value]) =>
+                    create(y.y, { key }, value),
+                  ),
+                ),
+                number(
+                  "post_auth_delay_minutes",
+                  "Gecikme (dk)",
+                  0,
+                  2147483647,
+                ),
+              ),
+            title("Erişim ve geçerlilik"),
+            create(
+              "div",
+              { className: "mb-3" },
+              create(l.r, {
+                label: "Parolayı görüntüleyebilenler (virgülle ayırın)",
+                value: readers,
+                isDisabled: busy,
+                onChange: (event) => {
+                  setReaders(event.target.value);
+                  setNotice("");
+                  setError("");
+                },
+              }),
+            ),
+            group(
+              toggle(
+                "enforce_max_age",
+                "En uzun parola kullanım süresini uygula",
+              ),
+              toggle(
+                "is_default",
+                "Atama yapılmayan istemcilerde kullan",
+                form.disabled,
+              ),
+            ),
+            agentSupportsLocalActions &&
+              group(
+                toggle("rename_admin", "Yönetici hesabını yeniden adlandır"),
+                text("rename_admin_to", "Yeni ad", {
+                  isDisabled: busy || !form.rename_admin,
+                  maxLength: 32,
+                }),
+              ),
+            unsupported &&
+              create(
+                "div",
+                { className: "pcy-error", role: "alert" },
+                "Kayıtlı ayarların bir bölümü ajan tarafından desteklenmiyor.",
+                button("Desteklenmeyen ayarları kaldır", () =>
+                  setForm((row) => ({
+                    ...row,
+                    rotate_on_unlock: false,
+                    backup_directory: "db",
+                    allow_plaintext_backup: false,
+                    post_auth_action: Object.hasOwn(
+                      supported,
+                      row.post_auth_action,
+                    )
+                      ? row.post_auth_action
+                      : "none",
+                    rename_admin: agentSupportsLocalActions && row.rename_admin,
+                  })),
+                ),
+              ),
+            create(n.P, {
+              label: "Açıklama",
+              value: form.description || "",
+              isDisabled: busy,
+              onChange: (event) => change("description", event.target.value),
             }),
-            (0, t.jsxs)("div", {
-              className: "pm-card pcy-laps-editor",
-              children: [
-                (0, t.jsx)("h2", {
-                  className: "font-medium mb-3",
-                  children: (null == v ? void 0 : v.id)
-                    ? "Politikayı düzenle"
-                    : "Yeni politika",
+            create(
+              "div",
+              {
+                className:
+                  "mt-4 flex flex-wrap gap-2 items-center justify-between",
+              },
+              toggle("disabled", "Politikayı devre dışı bırak"),
+              create(
+                "div",
+                { className: "flex gap-2" },
+                button("Temizle", () => edit()),
+                button("Kaydet", save, "primary", {
+                  isDisabled: busy || loading || unsupported,
                 }),
-                (0, t.jsx)(b.y, { className: "my-2" }),
-                (0, t.jsx)("div", {
-                  className: "mb-2 font-medium",
-                  children: "Parola kuralları",
-                }),
-                (0, t.jsxs)("div", {
-                  className: "grid grid-cols-1 md:grid-cols-3 gap-3 mb-4",
-                  children: [
-                    (0, t.jsx)(l.r, {
-                      label: "* Ad",
-                      value: v.name,
-                      onChange: (e) =>
-                        k((a) => ({ ...a, name: e.target.value })),
-                    }),
-                    (0, t.jsx)(l.r, {
-                      label: "* Hesap adı",
-                      value: v.account_name,
-                      onChange: (e) =>
-                        k((a) => ({ ...a, account_name: e.target.value })),
-                    }),
-                    (0, t.jsx)(l.r, {
-                      type: "number",
-                      label: "* Uzunluk",
-                      value: String(v.length),
-                      onChange: (e) =>
-                        k((a) => ({ ...a, length: Number(e.target.value) })),
-                    }),
-                    (0, t.jsx)(l.r, {
-                      type: "number",
-                      label: "* Yenileme aralığı (gün)",
-                      value: String(v.rotation_days),
-                      onChange: (e) =>
-                        k((a) => ({
-                          ...a,
-                          rotation_days: Number(e.target.value),
-                        })),
-                    }),
-                    (0, t.jsx)(l.r, {
-                      type: "number",
-                      label: "Parolanın ekranda kalma süresi (sn)",
-                      value: String(v.view_ttl_seconds),
-                      onChange: (e) =>
-                        k((a) => ({
-                          ...a,
-                          view_ttl_seconds: Number(e.target.value),
-                        })),
-                    }),
-                    (0, t.jsx)(l.r, {
-                      type: "number",
-                      label: "Saklanacak geçmiş kayıt sayısı",
-                      value: String(v.history_keep),
-                      onChange: (e) =>
-                        k((a) => ({
-                          ...a,
-                          history_keep: Number(e.target.value),
-                        })),
-                    }),
-                    (0, t.jsxs)("div", {
-                      className: "col-span-3 grid grid-cols-4 gap-2",
-                      children: [
-                        (0, t.jsx)(p.Z, {
-                          isSelected: v.use_upper,
-                          onValueChange: (e) =>
-                            k((a) => ({ ...a, use_upper: e })),
-                          children: "Büyük harf",
-                        }),
-                        (0, t.jsx)(p.Z, {
-                          isSelected: v.use_lower,
-                          onValueChange: (e) =>
-                            k((a) => ({ ...a, use_lower: e })),
-                          children: "Küçük harf",
-                        }),
-                        (0, t.jsx)(p.Z, {
-                          isSelected: v.use_digits,
-                          onValueChange: (e) =>
-                            k((a) => ({ ...a, use_digits: e })),
-                          children: "Rakam",
-                        }),
-                        (0, t.jsx)(p.Z, {
-                          isSelected: v.use_symbols,
-                          onValueChange: (e) =>
-                            k((a) => ({ ...a, use_symbols: e })),
-                          children: "Sembol",
-                        }),
-                      ],
-                    }),
-                  ],
-                }),
-                (0, t.jsx)("div", {
-                  className: "mb-2 font-medium",
-                  children: "Kimlik doğrulamadan sonra",
-                }),
-                (0, t.jsxs)("div", {
-                  className: "grid grid-cols-1 md:grid-cols-3 gap-3 mb-4",
-                  children: [
-                    (0, t.jsxs)(g.d, {
-                      label: "Eylem",
-                      selectedKeys: new Set([v.post_auth_action]),
-                      onSelectionChange: (e) =>
-                        k((a) => ({
-                          ...a,
-                          post_auth_action: Array.from(e)[0],
-                        })),
-                      children: [
-                        (0, t.jsx)(y.y, { children: "Yok" }, "none"),
-                        (0, t.jsx)(
-                          y.y,
-                          { children: "Parolayı yenile" },
-                          "reset",
-                        ),
-                        (0, t.jsx)(
-                          y.y,
-                          { children: "Oturumu kapat" },
-                          "logoff",
-                        ),
-                        (0, t.jsx)(
-                          y.y,
-                          { children: "Yeniden başlat" },
-                          "reboot",
-                        ),
-                        (0, t.jsx)(
-                          y.y,
-                          { children: "Bilgisayarı kapat" },
-                          "shutdown",
-                        ),
-                      ],
-                    }),
-                    (0, t.jsx)(l.r, {
-                      type: "number",
-                      label: "Gecikme (dk)",
-                      value: String(v.post_auth_delay_minutes),
-                      onChange: (e) =>
-                        k((a) => ({
-                          ...a,
-                          post_auth_delay_minutes: Number(e.target.value),
-                        })),
-                    }),
-                    (0, t.jsx)(p.Z, {
-                      isSelected: v.rotate_on_unlock,
-                      onValueChange: (e) =>
-                        k((a) => ({ ...a, rotate_on_unlock: e })),
-                      children: "Kilit açıldığında parolayı yenile",
-                    }),
-                  ],
-                }),
-                (0, t.jsx)("div", {
-                  className: "mb-2 font-medium",
-                  children: "Yedekleme ve erişim",
-                }),
-                (0, t.jsxs)("div", {
-                  className: "grid grid-cols-1 md:grid-cols-3 gap-3 mb-4",
-                  children: [
-                    (0, t.jsxs)(g.d, {
-                      label: "Yedekleme konumu",
-                      selectedKeys: new Set([v.backup_directory]),
-                      onSelectionChange: (e) =>
-                        k((a) => ({
-                          ...a,
-                          backup_directory: Array.from(e)[0],
-                        })),
-                      children: [
-                        (0, t.jsx)(
-                          y.y,
-                          { children: "Sunucu veritabanı" },
-                          "db",
-                        ),
-                        (0, t.jsx)(y.y, { children: "Kapalı" }, "none"),
-                      ],
-                    }),
-                    (0, t.jsx)(p.Z, {
-                      isSelected: v.enforce_max_age,
-                      onValueChange: (e) =>
-                        k((a) => ({ ...a, enforce_max_age: e })),
-                      children: "En uzun parola kullanım süresini uygula",
-                    }),
-                    (0, t.jsx)(p.Z, {
-                      isSelected: v.allow_plaintext_backup,
-                      onValueChange: (e) =>
-                        k((a) => ({ ...a, allow_plaintext_backup: e })),
-                      children: "D\xfcz metin yedekleme",
-                    }),
-                    (0, t.jsx)("div", {
-                      className: "md:col-span-3",
-                      children: (0, t.jsx)(l.r, {
-                        label: "Parolayı görüntüleyebilenler (virgülle ayırın)",
-                        value: (v.readers || []).join(", "),
-                        onChange: (e) =>
-                          k((a) => ({
-                            ...a,
-                            readers: e.target.value
-                              .split(",")
-                              .map((e) => e.trim())
-                              .filter(Boolean),
-                          })),
-                      }),
-                    }),
-                  ],
-                }),
-                (0, t.jsx)("div", {
-                  className: "mb-2 font-medium",
-                  children: "Yönetici hesabının adı",
-                }),
-                (0, t.jsxs)("div", {
-                  className: "grid grid-cols-1 md:grid-cols-3 gap-3 mb-4",
-                  children: [
-                    (0, t.jsx)(p.Z, {
-                      isSelected: v.rename_admin,
-                      onValueChange: (e) =>
-                        k((a) => ({ ...a, rename_admin: e })),
-                      children: "Yeniden adlandır",
-                    }),
-                    (0, t.jsx)(l.r, {
-                      label: "Yeni ad",
-                      value: v.rename_admin_to,
-                      onChange: (e) =>
-                        k((a) => ({ ...a, rename_admin_to: e.target.value })),
-                    }),
-                  ],
-                }),
-                (0, t.jsx)("div", {
-                  className: "mb-2 font-medium",
-                  children: "A\xe7ıklama",
-                }),
-                (0, t.jsx)(n.P, {
-                  value: v.description || "",
-                  onChange: (e) =>
-                    k((a) => ({ ...a, description: e.target.value })),
-                }),
-                (0, t.jsxs)("div", {
-                  className: "mt-4 flex items-center justify-between",
-                  children: [
-                    (0, t.jsx)(p.Z, {
-                      isSelected: !!v.disabled,
-                      onValueChange: (e) => k((a) => ({ ...a, disabled: e })),
-                      children: "Politikayı devre dışı bırak",
-                    }),
-                    (0, t.jsxs)("div", {
-                      className: "flex gap-2",
-                      children: [
-                        (0, t.jsx)(o.T, {
-                          className: "pm-button",
-                          "data-tone": "neutral",
-                          variant: "bordered",
-                          onPress: () =>
-                            k({
-                              id: void 0,
-                              name: "",
-                              description: "",
-                              account_name: "Administrator",
-                              length: 16,
-                              use_upper: !0,
-                              use_lower: !0,
-                              use_digits: !0,
-                              use_symbols: !0,
-                              rotation_days: 30,
-                              view_ttl_seconds: 15,
-                              history_keep: 10,
-                              backup_directory: "db",
-                              post_auth_action: "none",
-                              post_auth_delay_minutes: 0,
-                              enforce_max_age: !0,
-                              rotate_on_unlock: !1,
-                              allow_plaintext_backup: !1,
-                              rename_admin: !1,
-                              rename_admin_to: "",
-                              readers: [],
-                              disabled: !1,
-                            }),
-                          children: "Temizle",
-                        }),
-                        (0, t.jsx)(o.T, {
-                          className: "pm-button",
-                          "data-tone": "primary",
-                          color: "primary",
-                          variant: "solid",
-                          onPress: async () => {
-                            try {
-                              (await S.savePolicy(v),
-                                await r(),
-                                alert("Kaydedildi."));
-                            } catch (e) {
-                              alert(
-                                "Kaydedilemedi: " +
-                                  ((null == e ? void 0 : e.message) || e),
-                              );
-                            }
-                          },
-                          children: "Kaydet",
-                        }),
-                      ],
-                    }),
-                  ],
-                }),
-              ],
-            }),
-          ],
-        });
+              ),
+            ),
+            error &&
+              create("p", { role: "alert", className: "pcy-error" }, error),
+            notice &&
+              create("p", { role: "status", className: "pcy-help" }, notice),
+          ),
+        );
       }
       function E() {
         let [e, a] = (0, i.useState)([]),
           [s, r] = (0, i.useState)(!1);
+        const [error, setError] = i.useState("");
         async function l() {
-          r(!0);
+          r(true);
           try {
-            let e = await S.listAssignments();
-            a(e);
+            const rows = await S.listAssignments();
+            if (!Array.isArray(rows)) throw Error("Atamalar okunamadı.");
+            a(rows);
+            setError("");
+          } catch (issue) {
+            setError(issue.message || "Atamalar alınamadı.");
           } finally {
-            r(!1);
+            r(false);
+          }
+        }
+        async function remove(row) {
+          if (s || !confirm("Bu politika ataması silinsin mi?")) return;
+          r(true);
+          try {
+            await S.deleteAssignment(row.id);
+            a((rows) => rows.filter((item) => item.id !== row.id));
+            setError("");
+          } catch (issue) {
+            setError(issue.message || "Atama silinemedi.");
+          } finally {
+            r(false);
           }
         }
         return (
@@ -2183,6 +2246,12 @@
             children: (0, t.jsxs)(D, {
               title: "Atamalar",
               children: [
+                error &&
+                  t.jsx("p", {
+                    role: "alert",
+                    className: "pcy-error",
+                    children: error,
+                  }),
                 (0, t.jsxs)("div", {
                   className: "flex items-center justify-between mb-3",
                   children: [
@@ -2209,21 +2278,25 @@
                         (0, t.jsx)(u.e, { children: "ID" }),
                         (0, t.jsx)(u.e, { children: "Hedef türü" }),
                         (0, t.jsx)(u.e, { children: "Hedef kimliği" }),
-                        (0, t.jsx)(u.e, { children: "Politika kimliği" }),
+                        (0, t.jsx)(u.e, { children: "Politika" }),
                         (0, t.jsx)(u.e, { children: "Atamaya özel hesap adı" }),
                         (0, t.jsx)(u.e, { children: "Durum" }),
                         (0, t.jsx)(u.e, { children: "İşlem" }),
                       ],
                     }),
                     (0, t.jsx)(h.E, {
-                      emptyContent: "Politika ataması yok.",
+                      emptyContent: s
+                        ? "Atamalar yükleniyor…"
+                        : error
+                          ? "—"
+                          : "Politika ataması yok.",
                       children: e.map((e) =>
                         (0, t.jsxs)(
                           m.s,
                           {
                             children: [
-                              (0, t.jsxs)(x.w, { children: ["#", e.id] }),
-                              (0, t.jsx)(x.w, {
+                              (0, t.jsxs)(x.w, { "data-field": "Numara", children: ["#", e.id] }),
+                              (0, t.jsx)(x.w, { "data-field": "Hedef türü",
                                 children:
                                   {
                                     client: "İstemci",
@@ -2231,40 +2304,41 @@
                                     org: "Kuruluş",
                                   }[e.target_type] || e.target_type,
                               }),
-                              (0, t.jsx)(x.w, {
+                              (0, t.jsx)(x.w, { "data-field": "Hedef kimliği",
                                 className: "break-all",
                                 children: e.target_id,
                               }),
-                              (0, t.jsx)(x.w, { children: e.policy }),
-                              (0, t.jsx)(x.w, {
+                              (0, t.jsx)(x.w, { "data-field": "Politika",
+                                children: e.policy_name || e.policy,
+                              }),
+                              (0, t.jsx)(x.w, { "data-field": "Hesap",
                                 children: e.account_name_override || "—",
                               }),
-                              (0, t.jsx)(x.w, {
+                              (0, t.jsx)(x.w, { "data-field": "Durum",
                                 children: (0, t.jsx)(j.R, {
                                   className: "pcy-chip",
-                                  "data-tone": "neutral",
+                                  "data-tone":
+                                    e.enabled && !e.policy_disabled
+                                      ? "success"
+                                      : "neutral",
                                   size: "sm",
                                   variant: "flat",
-                                  children: "Etkin",
+                                  children: !e.enabled
+                                    ? "Devre dışı"
+                                    : e.policy_disabled
+                                      ? "Politika devre dışı"
+                                      : "Etkin",
                                 }),
                               }),
-                              (0, t.jsx)(x.w, {
+                              (0, t.jsx)(x.w, { "data-field": "İşlem",
                                 children: (0, t.jsx)(o.T, {
                                   className: "pm-button",
                                   "data-tone": "danger",
                                   size: "sm",
                                   color: "danger",
                                   variant: "bordered",
-                                  onPress: async () => {
-                                    confirm(
-                                      "#".concat(
-                                        e.id,
-                                        " atamayı silmek istiyor musunuz?",
-                                      ),
-                                    ) &&
-                                      (await S.deleteAssignment(e.id),
-                                      a((a) => a.filter((a) => a.id !== e.id)));
-                                  },
+                                  onPress: () => remove(e),
+                                  isDisabled: s,
                                   children: "Sil",
                                 }),
                               }),
@@ -2276,12 +2350,6 @@
                     }),
                   ],
                 }),
-                !e.length &&
-                  !s &&
-                  (0, t.jsx)("div", {
-                    className: "text-sm text-foreground/60 p-3",
-                    children: "Atama yok.",
-                  }),
               ],
             }),
           })
@@ -2298,27 +2366,58 @@
           [A, z] = (0, i.useState)([]),
           [E, L] = (0, i.useState)(0),
           [D, M] = (0, i.useState)(!1);
-        async function R() {
-          let a =
-            arguments.length > 0 && void 0 !== arguments[0] ? arguments[0] : N;
-          M(!0);
+        const latest = i.useRef(0);
+        const [problem, setProblem] = i.useState("");
+        async function R(page = 1, reset = false) {
+          const request = ++latest.current;
+          M(true);
+          setProblem("");
           try {
-            let t = await S.listLogs({
-              q: e,
-              action: s,
-              client: n,
-              date_from: v,
-              date_to: w,
-              page: a,
-              page_size: P,
-            });
-            (z(t.items), L(t.total), C(t.page));
+            if (!reset && v && w && v > w)
+              throw Error("Başlangıç tarihi bitiş tarihinden sonra olamaz.");
+            const query = reset
+              ? { page: 1, page_size: 50 }
+              : {
+                  q: e.trim(),
+                  action: s,
+                  client: n.trim(),
+                  page,
+                  page_size: P,
+                };
+            if (!reset && v)
+              query.date_from = new Date(v + "T00:00:00").toISOString();
+            if (!reset && w) {
+              const end = new Date(w + "T00:00:00");
+              end.setDate(end.getDate() + 1);
+              query.until = end.toISOString();
+            }
+            const data = await S.listLogs(query);
+            if (request !== latest.current) return;
+            if (
+              !Array.isArray(data.items) ||
+              !Number.isInteger(data.total) ||
+              !Number.isInteger(data.page)
+            )
+              throw Error("Erişim kayıtları okunamadı.");
+            z(data.items);
+            L(data.total);
+            C(data.page);
+          } catch (error) {
+            if (request === latest.current) {
+              z([]);
+              L(0);
+              C(1);
+              setProblem(error.message || "Erişim kayıtları alınamadı.");
+            }
           } finally {
-            M(!1);
+            if (request === latest.current) M(false);
           }
         }
-        (0, i.useEffect)(() => {
+        i.useEffect(() => {
           R(1);
+          return () => {
+            latest.current++;
+          };
         }, [s, P]);
         let H = Math.max(1, Math.ceil(E / P));
         return (0, t.jsxs)("section", {
@@ -2331,6 +2430,12 @@
                   className: "flex gap-2 font-medium mb-2",
                   children: "Filtreler",
                 }),
+                problem &&
+                  t.jsx("div", {
+                    className: "pcy-error",
+                    role: "alert",
+                    children: problem,
+                  }),
                 (0, t.jsx)(b.y, { className: "my-2" }),
                 (0, t.jsxs)("div", {
                   className: "grid grid-cols-1 md:grid-cols-5 gap-3",
@@ -2343,10 +2448,14 @@
                     }),
                     (0, t.jsxs)(g.d, {
                       label: "İşlem",
-                      selectedKeys: new Set([s]),
-                      onSelectionChange: (e) => r(Array.from(e)[0]),
+                      selectedKeys: new Set([s || "all"]),
+                      disallowEmptySelection: true,
+                      onSelectionChange: (e) => {
+                        const key = Array.from(e)[0];
+                        r(key === "all" ? "" : key || "");
+                      },
                       children: [
-                        (0, t.jsx)(y.y, { children: "T\xfcm\xfc" }, ""),
+                        (0, t.jsx)(y.y, { children: "T\xfcm\xfc" }, "all"),
                         (0, t.jsx)(y.y, { children: "Yenileme" }, "rotate"),
                         (0, t.jsx)(y.y, { children: "Görüntüleme" }, "view"),
                         (0, t.jsx)(y.y, { children: "Bildirim" }, "report"),
@@ -2394,7 +2503,14 @@
                       "data-tone": "neutral",
                       variant: "bordered",
                       onPress: () => {
-                        (a(""), r(""), p(""), k(""), _(""), C(1), T(50), R(1));
+                        (a(""),
+                          r(""),
+                          p(""),
+                          k(""),
+                          _(""),
+                          C(1),
+                          T(50),
+                          !s && P === 50 && R(1, true));
                       },
                       children: "Sıfırla",
                     }),
@@ -2419,7 +2535,9 @@
                         (0, t.jsxs)(g.d, {
                           "aria-label": "Sayfa boyutu",
                           selectedKeys: new Set([String(P)]),
-                          onSelectionChange: (e) => T(Number(Array.from(e)[0])),
+                          disallowEmptySelection: true,
+                          onSelectionChange: (e) =>
+                            T(Number(Array.from(e)[0]) || 50),
                           className: "w-28",
                           children: [
                             (0, t.jsx)(y.y, { children: "25" }, "25"),
@@ -2467,18 +2585,18 @@
                           ],
                         }),
                         (0, t.jsx)(h.E, {
-                          emptyContent: "Kayıt yok.",
+                          emptyContent: problem ? "—" : "Kayıt yok.",
                           children: A.map((e) =>
                             (0, t.jsxs)(
                               m.s,
                               {
                                 children: [
-                                  (0, t.jsx)(x.w, {
+                                  (0, t.jsx)(x.w, { "data-field": "Zaman",
                                     children: new Date(
                                       e.created_at,
                                     ).toLocaleString("tr-TR"),
                                   }),
-                                  (0, t.jsx)(x.w, {
+                                  (0, t.jsx)(x.w, { "data-field": "İşlem",
                                     children: (function (e) {
                                       let a = {
                                         rotate: {
@@ -2512,7 +2630,7 @@
                                       });
                                     })(e.action),
                                   }),
-                                  (0, t.jsx)(x.w, {
+                                  (0, t.jsx)(x.w, { "data-field": "İstemci",
                                     children: (0, t.jsxs)("div", {
                                       className: "flex flex-col",
                                       children: [
@@ -2528,23 +2646,38 @@
                                       ],
                                     }),
                                   }),
-                                  (0, t.jsx)(x.w, {
+                                  (0, t.jsx)(x.w, { "data-field": "Hesap",
                                     children: e.account_name || "—",
                                   }),
-                                  (0, t.jsx)(x.w, {
+                                  (0, t.jsx)(x.w, { "data-field": "Sürüm",
                                     children: e.secret_version
                                       ? "v".concat(e.secret_version)
                                       : "—",
                                   }),
-                                  (0, t.jsx)(x.w, {
-                                    children: e.requested_by || "—",
+                                  (0, t.jsx)(x.w, { "data-field": "Talep eden",
+                                    children: t.jsxs("div", {
+                                      className: "pcy-cell-lines",
+                                      children: [
+                                        e.requested_by || "—",
+                                        e.ticket &&
+                                          t.jsx("small", {
+                                            children: e.ticket,
+                                          }),
+                                        e.reason &&
+                                          t.jsx("small", {
+                                            className:
+                                              "break-words whitespace-normal",
+                                            children: e.reason,
+                                          }),
+                                      ],
+                                    }),
                                   }),
-                                  (0, t.jsx)(x.w, {
+                                  (0, t.jsx)(x.w, { "data-field": "Sonuç",
                                     className: "max-w-[360px] truncate",
                                     title:
                                       {
                                         ok: "Başarılı",
-                                        pending: "Bekliyor",
+                                        pending: "İstek alındı",
                                         "agent-failed":
                                           "Ajan işlemi tamamlayamadı",
                                       }[e.result] ||
@@ -2553,7 +2686,7 @@
                                     children:
                                       {
                                         ok: "Başarılı",
-                                        pending: "Bekliyor",
+                                        pending: "İstek alındı",
                                         "agent-failed":
                                           "Ajan işlemi tamamlayamadı",
                                       }[e.result] ||
@@ -2582,7 +2715,7 @@
                           className: "pm-button",
                           "data-tone": "neutral",
                           variant: "bordered",
-                          isDisabled: N <= 1,
+                          isDisabled: D || N <= 1,
                           onPress: () => {
                             R(Math.max(1, N - 1));
                           },
@@ -2598,7 +2731,7 @@
                           className: "pm-button",
                           "data-tone": "neutral",
                           variant: "bordered",
-                          isDisabled: N >= H,
+                          isDisabled: D || N >= H,
                           onPress: () => {
                             R(Math.min(H, N + 1));
                           },

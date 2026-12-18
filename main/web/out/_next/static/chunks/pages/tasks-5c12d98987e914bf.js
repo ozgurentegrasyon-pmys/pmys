@@ -3,14 +3,61 @@
   {
     3842: (e, s, l) => {
       "use strict";
-      const { ControlHeading, useHistoryPage, HistoryPager } = l(81011);
+      const { ControlHeading, useHistoryPage, HistoryPager, RecordFilters } = l(81011);
       (l.r(s), l.d(s, { default: () => n }));
       var t = l(7876),
         r = l(4232),
         a = l(2022);
+      function taskError(error) {
+        if (error === "Task cancelled") return "Görev iptal edildi.";
+        if (error === "Agent restarted while this task was running. The task was not executed again.") {
+          return "Ajan yeniden başlatıldığı için görev yarıda kaldı. Görev tekrarlanmadı.";
+        }
+        return error;
+      }
+      function failureDetail(message) {
+        const error = taskError(message);
+        const detail = t.jsx("small", { className: "error-text", children: error });
+        if (error.length < 140) return detail;
+        return t.jsxs("details", {
+          className: "pm-task-error",
+          children: [t.jsx("summary", { children: "Hata ayrıntıları" }), detail],
+        });
+      }
       function n() {
         const history = useHistoryPage("/api/tasks", 5000);
-        const {rows:e, error:l, setError:n, load:c} = history;
+        const {rows:e, error:l} = history;
+        const [pending, setPending] = r.useState(null);
+        const [notice, setNotice] = r.useState(null);
+        const cancelling = r.useRef(false);
+        const current = r.useRef(history.load);
+        r.useEffect(() => {
+          current.current = history.load;
+          setNotice(null);
+          return () => { current.current = null; };
+        }, [history.load]);
+        async function cancelTask(row) {
+          if (row.cancelled || cancelling.current) return;
+          cancelling.current = true;
+          setPending(row.id);
+          setNotice(null);
+          try {
+            const result = await a.FH("/api/tasks/" + encodeURIComponent(row.id) + "/cancel", { method: "POST" });
+            if (result?.id !== row.id || !["running", "cancelled", "succeeded", "failed"].includes(result.status)) {
+              throw Error("Görevin iptal durumu doğrulanamadı.");
+            }
+            if (current.current !== history.load) return;
+            if (["succeeded", "failed"].includes(result.status)) {
+              setNotice("Görev, iptal isteği ulaşmadan sona erdi.");
+            }
+            await history.load();
+          } catch (failure) {
+            if (current.current === history.load) setNotice(failure.message);
+          } finally {
+            cancelling.current = false;
+            setPending(null);
+          }
+        }
         return (
           (0, t.jsxs)(t.Fragment, {
             children: [
@@ -27,7 +74,15 @@
                   ],
                 }),
               }),
-              l && (0, t.jsx)("div", { className: "error-box", children: l }),
+              notice && t.jsx("div", { className: "error-box", role: "alert", children: notice }),
+              l && t.jsxs("div", {
+                className: "error-box",
+                role: "alert",
+                children: [l, " ", t.jsx("button", {
+                  type: "button", className: "text-button", onClick: history.load, children: "Yeniden dene",
+                })],
+              }),
+              t.jsx(RecordFilters, { history, tasks: true }),
               (0, t.jsx)("section", {
                 className: "panel table-panel",
                 children: e?.length
@@ -63,7 +118,7 @@
                                   role: "columnheader",
                                   children: "Oluşturuldu",
                                 }),
-                                (0, t.jsx)("th", { role: "columnheader" }),
+                                (0, t.jsx)("th", { role: "columnheader", "aria-label": "İşlem" }),
                               ],
                             }),
                           }),
@@ -81,11 +136,7 @@
                                         (0, t.jsx)("strong", {
                                           children: (0, a.p5)(e.action),
                                         }),
-                                        e.error &&
-                                          (0, t.jsx)("small", {
-                                            className: "error-text",
-                                            children: e.error,
-                                          }),
+                                        e.error && failureDetail(e.error),
                                       ],
                                     }),
                                     (0, t.jsx)("td", {
@@ -102,12 +153,13 @@
                                       role: "cell",
                                       "data-label": "Durum",
                                       children: (0, t.jsx)("span", {
+                                        "data-status": e.status,
                                         className: "status-pill ".concat(
                                           "succeeded" === e.status
                                             ? "ready"
                                             : "",
                                         ),
-                                        children: a.cK[e.status] || e.status,
+                                        children: e.cancelled && e.status === "running" ? "İptal bekliyor" : a.cK[e.status] || e.status,
                                       }),
                                     }),
                                     (0, t.jsx)("td", {
@@ -124,22 +176,9 @@
                                         ) &&
                                         (0, t.jsx)("button", {
                                           className: "text-button",
-                                          disabled: e.cancelled,
-                                          onClick: async () => {
-                                            try {
-                                              (await (0, a.FH)(
-                                                "/api/tasks/".concat(
-                                                  e.id,
-                                                  "/cancel",
-                                                ),
-                                                { method: "POST" },
-                                              ),
-                                                await c());
-                                            } catch (e) {
-                                              n(e.message);
-                                            }
-                                          },
-                                          children: e.cancelled
+                                          disabled: Boolean(e.cancelled) || pending !== null || Boolean(l),
+                                          onClick: () => cancelTask(e),
+                                          children: e.cancelled || pending === e.id
                                             ? "İptal bekleniyor"
                                             : "İptal et",
                                         }),
@@ -164,11 +203,11 @@
                         className: "empty-state",
                         children: [
                           (0, t.jsx)("h3", {
-                            children: "Hen\xfcz g\xf6rev yok",
+                            children: history.filtered ? "Eşleşen görev bulunamadı" : "Hen\xfcz g\xf6rev yok",
                           }),
                           (0, t.jsx)("p", {
                             children:
-                              "Mod\xfcllerde başlattığınız işlemler burada listelenir.",
+                              history.filtered ? "Aramayı veya filtreleri değiştirin." : "Modüllerde başlattığınız işlemler burada listelenir.",
                           }),
                         ],
                       }),
