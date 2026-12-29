@@ -5,12 +5,12 @@ import uuid
 from cryptography.fernet import InvalidToken
 from fastapi import HTTPException
 
-from . import database, security, settings
+from . import database, security
 
 
 ACTIONS = {
     "ai": {"package_dependency_check", "security_audit", "apply_policy"},
-    "policy": {"apply_policies", "set_local_admin_password", "restore_defaults"},
+    "policy": {"apply_policies", "set_local_admin_password"},
     "aeks": {"collect-identity", "initialize-tpm", "posture_query"},
     "compliance": {"start-scan", "update-settings"},
 }
@@ -23,7 +23,11 @@ def cancel_unsupported():
         ).fetchall()
         db.executemany(
             "UPDATE tasks SET status='cancelled',cancelled=1,finished=?,delivered=1 WHERE id=?",
-            ((time.time(), row["id"]) for row in pending if row["action"] not in ACTIONS.get(row["module"], ())),
+            (
+                (time.time(), row["id"])
+                for row in pending
+                if row["action"] not in ACTIONS.get(row["module"], ())
+            ),
         )
 
 
@@ -66,12 +70,14 @@ def withdraw_modules(db, device_id, removed):
 def canonical_payload(data):
     if not isinstance(data, dict):
         raise ValueError("Görev içeriği nesne olmalıdır")
-    encoded = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    encoded = json.dumps(
+        data, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    )
     encoded.encode()
     return encoded
 
 
-def create(body, key=None):
+def create(body, key=None, *, actor=None):
     device_id, module, action = body["device_id"], body["module"], body["action"]
     if action not in ACTIONS.get(module, ()):
         raise HTTPException(400, "Geçersiz görev")
@@ -107,6 +113,11 @@ def create(body, key=None):
             "INSERT INTO tasks(id,device_id,module,action,payload,status,idempotency_key,created) VALUES (?,?,?,?,?,'queued',?,?)",
             (task_id, device_id, module, action, security.seal(payload), key, time.time()),
         )
+        if actor is not None:
+            db.execute(
+                "INSERT INTO audit(actor,action,target,created) VALUES (?,?,?,?)",
+                (actor, f"task:{module}:{action}", device_id, time.time()),
+            )
     return {"id": task_id, "status": "queued"}
 
 
@@ -124,15 +135,20 @@ def claim(device, request_id, ready_modules=None):
                 db.execute("UPDATE tasks SET recovery_pending=0 WHERE id=?", (previous["id"],))
         else:
             running = db.execute(
-                "SELECT id,recovery_pending FROM tasks WHERE device_id=? AND status='running'", (device["id"],)
+                "SELECT id,recovery_pending FROM tasks WHERE device_id=? AND status='running'",
+                (device["id"],),
             ).fetchone()
             if running:
                 if not running["recovery_pending"]:
                     return None
                 db.execute(
-                    "UPDATE tasks SET status='failed',finished=?,error=?,result=?,recovery_pending=0,delivered=0,next_delivery=0 WHERE id=?",
-                    (time.time(), "Ajan yeniden kaydedildi. Önceki görevin sonucu doğrulanamadı.",
-                     security.seal(json.dumps({"indeterminate": True})), running["id"]),
+                    "UPDATE tasks SET status='failed',finished=?,error=?,result=?,cancelled=0,recovery_pending=0,delivered=0,next_delivery=0 WHERE id=?",
+                    (
+                        time.time(),
+                        "Ajan yeniden kaydedildi. Önceki görevin sonucu doğrulanamadı.",
+                        security.seal(json.dumps({"indeterminate": True})),
+                        running["id"],
+                    ),
                 )
             if not ready:
                 return None
@@ -182,7 +198,11 @@ def finish(device_id, task_id, body, token_hash=None):
     cancelled = result.get("cancelled", False)
     if not isinstance(cancelled, bool) or (cancelled and body["success"]):
         raise HTTPException(400, "Görevin iptal durumu geçersiz")
-    error = body.get("error") or ""
+    if result.get("success", body["success"]) is not body["success"]:
+        raise HTTPException(400, "Görevin başarı bilgileri tutarsız")
+    error = body.get("error", "")
+    if error is None:
+        error = ""
     if not isinstance(error, str):
         raise HTTPException(400, "Görev hata iletisi geçersiz")
     try:
@@ -212,3 +232,28 @@ def finish(device_id, task_id, body, token_hash=None):
             (status, cancelled, security.seal(serialized), error, time.time(), task_id),
         )
         return dict(db.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone())
+
+
+def cancel(task_id, actor=None):
+    with database.connection(True) as db:
+        row = db.execute("SELECT status,cancelled FROM tasks WHERE id=?", (task_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Görev bulunamadı")
+        if row["status"] in ("succeeded", "failed", "cancelled"):
+            return {
+                "id": task_id,
+                "status": row["status"],
+                "cancelled": row["status"] == "cancelled",
+            }
+        status = "cancelled" if row["status"] == "queued" else "running"
+        db.execute(
+            "UPDATE tasks SET cancelled=1,status=?,finished=CASE WHEN ?='cancelled' THEN ? ELSE finished END WHERE id=?",
+            (status, status, time.time(), task_id),
+        )
+        if actor and not row["cancelled"]:
+            action = "task_cancel" if status == "cancelled" else "task_cancel_requested"
+            db.execute(
+                "INSERT INTO audit(actor,action,target,created) VALUES (?,?,?,?)",
+                (actor, action, task_id, time.time()),
+            )
+        return {"id": task_id, "status": status, "cancelled": True}

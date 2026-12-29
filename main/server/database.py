@@ -10,6 +10,7 @@ from . import settings
 @contextmanager
 def connection(write=False):
     from .settings_store import current
+
     values = current()["values"]
     timeout = values.get("SQLITE_BUSY_TIMEOUT_MS", 30000)
     db = sqlite3.connect(settings.DATABASE, timeout=timeout / 1000)
@@ -43,7 +44,9 @@ def initialize():
             apply_initial_schema(db)
         if version < 2:
             if "recovery_pending" not in {row[1] for row in db.execute("PRAGMA table_info(tasks)")}:
-                db.execute("ALTER TABLE tasks ADD COLUMN recovery_pending INTEGER NOT NULL DEFAULT 0")
+                db.execute(
+                    "ALTER TABLE tasks ADD COLUMN recovery_pending INTEGER NOT NULL DEFAULT 0"
+                )
             db.execute("CREATE INDEX IF NOT EXISTS task_history ON tasks(created DESC, id DESC)")
             db.execute("CREATE INDEX IF NOT EXISTS audit_history ON audit(created DESC, id DESC)")
             db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")

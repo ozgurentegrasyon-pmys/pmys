@@ -70,7 +70,7 @@
           const data = await response.json();
           const value = data.detail || data.non_field_errors?.[0];
           if (typeof value === "string" && value.trim())
-            return new Error(value.trim());
+            return Object.assign(new Error(value.trim()), { status: response.status });
           if (data.name)
             return new Error(
               "Politika adını kontrol edin. Aynı adla başka bir politika kayıtlı olabilir.",
@@ -152,9 +152,10 @@
             if (!a.ok) throw await apiError(a, "Politika kaydedilemedi");
             return a.json();
           },
-          async deletePolicy(e) {
+          async deletePolicy(policy) {
+            const revision = policy.revision ? "?revision=" + encodeURIComponent(policy.revision) : "";
             let a = await fetch(
-              "".concat(N, "/laps/api/policies/").concat(e, "/"),
+              N + "/laps/api/policies/" + policy.id + "/" + revision,
               { method: "DELETE" },
             );
             if (!a.ok) throw await apiError(a, "Politika silinemedi");
@@ -435,29 +436,7 @@
           [Q, $] = (0, i.useState)(null),
           [ee, ea] = (0, i.useState)(!1),
           [es, et] = (0, i.useState)(0),
-          er = (0, i.useRef)({ generation: 0, expiresAt: 0, pending: false }),
-          ei = (0, i.useMemo)(
-            () =>
-              Object.entries(K)
-                .filter((e) => {
-                  let [, a] = e;
-                  return a;
-                })
-                .map((e) => {
-                  let [a] = e;
-                  return a;
-                }),
-            [K],
-          ),
-          el = (0, i.useMemo)(
-            () =>
-              ei.length
-                ? n.some((e) => K[e.uuid] && !e.is_active)
-                  ? "warning"
-                  : "success"
-                : "default",
-            [ei.length, n, K],
-          );
+          er = (0, i.useRef)({ generation: 0, expiresAt: 0, pending: false });
         const revealInput = (0, i.useRef)(null),
           rowsRef = (0, i.useRef)([]),
           listRequest = (0, i.useRef)(0),
@@ -490,9 +469,13 @@
             !submitting.current
           );
         }
+        function canRotate(client) {
+          return client.rotation_status !== "pending" && !client.rotation_blocker;
+        }
         function rotationText(client) {
           if (client.rotation_status === "pending")
             return "Yenileme bekleniyor. Ajanın sonucu henüz gelmedi.";
+          if (client.rotation_blocker) return client.rotation_blocker;
           if (client.rotation_status === "failed")
             return (
               "Yenileme başarısız. " +
@@ -530,6 +513,8 @@
                 dismissReveal();
             }
             storeRows(rows);
+            if (historyDevice.current && !rows.some((row) => row.uuid === historyDevice.current))
+              closeClient();
             setListError("");
             const detailId = historyDevice.current;
             if (
@@ -615,16 +600,22 @@
           const id = O?.uuid;
           const policy = G[id];
           if (!id || !policy || assigning) return;
+          const blocked = s.find((item) => item.id === policy)?.rotation_blocker;
+          if (blocked) return setNotice(blocked);
+          if (F.trim() && !accountPattern.test(F.trim()))
+            return setNotice("Geçerli bir yerel hesap adı girin.");
           setAssigning(true);
           setNotice("");
           try {
-            await S.createAssignment({
+            const saved = await S.createAssignment({
               target_type: "client",
               target_id: id,
               policy,
               account_name_override: F.trim(),
             });
-            await en(true);
+            if (!saved?.id || saved.target_id !== id || saved.policy !== policy || !saved.enabled)
+              throw Error("Atama doğrulanamadı. Geçerli politikayı kontrol edin.");
+            await en(false);
             if (historyDevice.current !== id) return;
             await Promise.all([loadAccount(id), loadHistory(id)]);
             if (historyDevice.current === id) setNotice("Atama kaydedildi.");
@@ -636,13 +627,11 @@
           }
         }
         let ec = (0, i.useMemo)(() => {
-          let e = N.trim().toLocaleLowerCase("tr-TR").replace(/ı/g, "i"),
-            a = (a) =>
-              !e ||
-              (a || "")
-                .toLocaleLowerCase("tr-TR")
-                .replace(/ı/g, "i")
-                .includes(e),
+          const normalize = (value) =>
+            String(value || "").toLocaleLowerCase("tr-TR").replace(/ı/g, "i")
+              .normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+          let e = normalize(N.trim()),
+            a = (value) => !e || normalize(value).includes(e),
             s = n.filter(
               (e) =>
                 (!A || e.is_active) &&
@@ -672,6 +661,9 @@
             s
           );
         }, [n, N, A, V, E]);
+        const selected = ec.filter((row) => K[row.uuid] === true);
+        const ei = selected.map((row) => row.uuid);
+        const el = selected.some((row) => !row.is_active) ? "warning" : "success";
         function clearReveal() {
           er.current.generation += 1;
           er.current.device = null;
@@ -772,8 +764,10 @@
               response.account !== em.revealAccount
             )
               throw new Error("Seçilen hesap için görüntülenecek parola yok.");
+            if (response.client_uuid != null && response.client_uuid !== em.uuid)
+              throw new Error("Yanıt seçilen istemciye ait değil.");
             const seconds = Number(response.view_ttl_seconds ?? 15);
-            if (!Number.isFinite(seconds) || seconds <= 0)
+            if (!Number.isInteger(seconds) || seconds < 1 || seconds > 300)
               throw new Error("Parolanın görüntüleme süresi geçersiz.");
             er.current.expiresAt = Date.now() + seconds * 1000;
             $({
@@ -850,7 +844,7 @@
           if (submitting.current) return;
           const rows = rowsRef.current.filter(
             (row) =>
-              selected.includes(row.uuid) && row.rotation_status !== "pending",
+              selected.includes(row.uuid) && canRotate(row),
           );
           if (!rows.length) return;
           const question = bulk
@@ -866,11 +860,18 @@
             const result = bulk
               ? await S.bulkRotate(ids)
               : await S.rotate(ids[0]);
-            if (!bulk && (!result.ok || !result.meta?.task_id))
+            const errors = Array.isArray(result?.errors) ? result.errors : [];
+            const valid = bulk
+              ? Array.isArray(result?.errors) &&
+                typeof result.ok === "boolean" &&
+                (result.ok || errors.length > 0) &&
+                errors.every((item) => ids.includes(item?.key) && typeof item.error === "string")
+              : result?.ok === true && !!result.meta?.task_id &&
+                (!result.meta.client_uuid || result.meta.client_uuid === ids[0]);
+            if (!valid)
               throw new Error(
                 "Yenileme isteği doğrulanamadı. İstemci durumunu kontrol edin.",
               );
-            const errors = Array.isArray(result.errors) ? result.errors : [];
             const failed = new Set(errors.map((item) => String(item.key)));
             const accepted = new Set(ids.filter((id) => !failed.has(id)));
             ++listRequest.current;
@@ -882,6 +883,9 @@
                   ? { ...row, rotation_status: "pending", rotation_error: "" }
                   : row,
               ),
+            );
+            B((chosen) =>
+              Object.fromEntries(Object.entries(chosen).filter(([id]) => !accepted.has(id))),
             );
             const messages = [];
             if (accepted.size)
@@ -1023,6 +1027,7 @@
                     (0, t.jsxs)(g.d, {
                       "aria-label": "Parolanın geçerlilik durumu",
                       label: "Parola durumu",
+                      popoverProps: { shouldCloseOnScroll: false, shouldBlockScroll: true },
                       selectedKeys: new Set([E]),
                       disallowEmptySelection: true,
                       onSelectionChange: (e) => L(Array.from(e)[0] || "all"),
@@ -1046,6 +1051,7 @@
                     (0, t.jsxs)(g.d, {
                       "aria-label": "Sıralama",
                       label: "Sırala",
+                      popoverProps: { shouldCloseOnScroll: false, shouldBlockScroll: true },
                       selectedKeys: new Set([V]),
                       disallowEmptySelection: true,
                       onSelectionChange: (e) =>
@@ -1106,7 +1112,7 @@
                           !n.some(
                             (row) =>
                               ei.includes(row.uuid) &&
-                              row.rotation_status !== "pending",
+                              canRotate(row),
                           ),
                         "aria-label": "Seçilen parolaları yenile",
                         children: ["Seçilen parolaları yenile"],
@@ -1181,7 +1187,7 @@
                                         "aria-label": "se\xe7 ".concat(
                                           e.hostname || e.uuid,
                                         ),
-                                        isSelected: !!K[e.uuid],
+                                        isSelected: K[e.uuid] === true,
                                         onValueChange: (a) =>
                                           B((s) => ({ ...s, [e.uuid]: a })),
                                         onClick: (e) => e.stopPropagation(),
@@ -1337,7 +1343,7 @@
                                             variant: "solid",
                                             isDisabled:
                                               sending ||
-                                              e.rotation_status === "pending",
+                                              !canRotate(e),
                                             onPress: () =>
                                               requestRotation([e.uuid]),
                                             children: "Parolayı yenile",
@@ -1494,8 +1500,7 @@
                                               variant: "solid",
                                               isDisabled:
                                                 sending ||
-                                                detailClient.rotation_status ===
-                                                  "pending",
+                                                !canRotate(detailClient),
                                               onPress: () =>
                                                 requestRotation([O.uuid]),
                                               children: "Parolayı yenile",
@@ -1519,6 +1524,8 @@
                             label: "Bu istemciye politika ata",
                             isDisabled: assigning || !X[O.uuid],
                             items: s.filter((row) => !row.disabled),
+                            disabledKeys: new Set(s.filter((row) => row.rotation_blocker).map((row) => String(row.id))),
+                            popoverProps: { shouldCloseOnScroll: false, shouldBlockScroll: true },
                             selectedKeys: new Set(
                               G[O.uuid] ? [String(G[O.uuid])] : [],
                             ),
@@ -1562,7 +1569,7 @@
                           color: "primary",
                           variant: "solid",
                           onPress: assignPolicy,
-                          isDisabled: assigning || !G[O.uuid] || !X[O.uuid],
+                          isDisabled: assigning || !G[O.uuid] || !X[O.uuid] || !!s.find((row) => row.id === G[O.uuid])?.rotation_blocker,
                           children: "Ata",
                         }),
                       }),
@@ -1771,7 +1778,7 @@
           is_default: false,
         };
       }
-      const agentSupportsLocalActions = false;
+      const accountPattern = /^[A-Za-z_][A-Za-z0-9_.-]{0,31}$/;
       function z({ policies, loading, onChanged }) {
         const create = i.createElement;
         const [form, setForm] = i.useState(emptyPolicy);
@@ -1824,11 +1831,14 @@
           setNotice("");
           try {
             const saved = await S.savePolicy(data);
+            if (!saved?.id || !saved.name || (data.id && data.id !== saved.id))
+              throw Error("Politika kaydı doğrulanamadı. Listeyi yenileyin.");
             edit(saved);
             setNotice("Politika kaydedildi.");
             await onChanged();
           } catch (issue) {
             setError(issue.message || "Politika kaydedilemedi.");
+            if (issue.status === 409) await onChanged();
           } finally {
             saving.current = false;
             setBusy(false);
@@ -1837,10 +1847,7 @@
         function checkPolicy(data) {
           if (!data.name || !data.account_name)
             return "Politika adını ve hesap adını girin.";
-          const account = agentSupportsLocalActions
-            ? /^[A-Za-z_][A-Za-z0-9_.-]{0,31}\$?$/
-            : /^[A-Za-z_][A-Za-z0-9_.-]{0,31}$/;
-          if (!account.test(data.account_name))
+          if (!accountPattern.test(data.account_name))
             return "Geçerli bir yerel hesap adı girin.";
           if (
             !Object.keys(data).some(
@@ -1848,13 +1855,11 @@
             )
           )
             return "En az bir karakter türü seçin.";
-          const minimum = agentSupportsLocalActions ? 8 : 16;
           for (const [key, label, min, max] of [
-            ["length", "Parola uzunluğu", minimum, 128],
+            ["length", "Parola uzunluğu", 16, 128],
             ["view_ttl_seconds", "Görüntüleme süresi", 1, 300],
             ["rotation_days", "Yenileme aralığı", 0, 3650],
             ["history_keep", "Geçmiş kayıt sayısı", 0, 2147483647],
-            ["post_auth_delay_minutes", "Gecikme", 0, 2147483647],
           ]) {
             if (
               data[key] === "" ||
@@ -1872,12 +1877,6 @@
                     " arasında bir tam sayı girin.";
             data[key] = Number(data[key]);
           }
-          if (
-            data.rename_admin &&
-            (!account.test(data.rename_admin_to) ||
-              data.rename_admin_to === data.account_name)
-          )
-            return "Yönetici hesabı için farklı ve geçerli bir ad girin.";
           if (data.readers.some((x) => x.length > 120))
             return "Kullanıcı adı 120 karakteri aşamaz.";
         }
@@ -1896,12 +1895,13 @@
           setError("");
           setNotice("");
           try {
-            await S.deletePolicy(record.id);
+            await S.deletePolicy(record);
             if (form.id === record.id) edit();
             setNotice("Politika silindi.");
             await onChanged();
           } catch (issue) {
             setError(issue.message || "Politika silinemedi.");
+            if (issue.status === 409) await onChanged();
           } finally {
             saving.current = false;
             setBusy(false);
@@ -1951,19 +1951,12 @@
           );
         const title = (value) =>
           create("h3", { className: "mb-2 font-medium" }, value);
-        const actions = {
-          none: "Yok",
-          logoff: "Oturumu kapat",
-          reboot: "Yeniden başlat",
-          shutdown: "Bilgisayarı kapat",
-        };
-        const supported = agentSupportsLocalActions ? actions : { none: "Yok" };
         const unsupported =
           !!form.rotate_on_unlock ||
           !!form.allow_plaintext_backup ||
           form.backup_directory !== "db" ||
-          !Object.hasOwn(supported, form.post_auth_action) ||
-          (!agentSupportsLocalActions && form.rename_admin);
+          form.post_auth_action !== "none" ||
+          !!form.rename_admin;
         return create(
           "section",
           { className: "pcy-laps-editor-grid" },
@@ -2007,6 +2000,7 @@
                           x.w,
                           { "data-field": "Ad" },
                           record.name,
+                          record.rotation_blocker && create("div", { className: "pcy-help" }, record.rotation_blocker),
                           record.is_default &&
                             !record.disabled &&
                             create(
@@ -2086,7 +2080,7 @@
               number(
                 "length",
                 "Uzunluk",
-                agentSupportsLocalActions ? 8 : 16,
+                16,
                 128,
               ),
               number("rotation_days", "Yenileme aralığı (gün)", 0, 3650),
@@ -2099,30 +2093,6 @@
               toggle("use_digits", "Rakam"),
               toggle("use_symbols", "Sembol"),
             ),
-            agentSupportsLocalActions && title("Parola yenilendikten sonra"),
-            agentSupportsLocalActions &&
-              group(
-                create(
-                  g.d,
-                  {
-                    label: "Eylem",
-                    isDisabled: busy,
-                    disallowEmptySelection: true,
-                    selectedKeys: new Set([form.post_auth_action]),
-                    onSelectionChange: (keys) =>
-                      change("post_auth_action", Array.from(keys)[0] || "none"),
-                  },
-                  Object.entries(actions).map(([key, value]) =>
-                    create(y.y, { key }, value),
-                  ),
-                ),
-                number(
-                  "post_auth_delay_minutes",
-                  "Gecikme (dk)",
-                  0,
-                  2147483647,
-                ),
-              ),
             title("Erişim ve geçerlilik"),
             create(
               "div",
@@ -2149,32 +2119,22 @@
                 form.disabled,
               ),
             ),
-            agentSupportsLocalActions &&
-              group(
-                toggle("rename_admin", "Yönetici hesabını yeniden adlandır"),
-                text("rename_admin_to", "Yeni ad", {
-                  isDisabled: busy || !form.rename_admin,
-                  maxLength: 32,
-                }),
-              ),
             unsupported &&
               create(
                 "div",
                 { className: "pcy-error", role: "alert" },
-                "Kayıtlı ayarların bir bölümü ajan tarafından desteklenmiyor.",
+                form.rename_admin
+                  ? "Ajan hesap adını değiştiremiyor. Ayarı kaldırdıktan sonra istemcideki güncel hesap adını kontrol edin."
+                  : "Ajan bu politikadaki ek işlemleri desteklemiyor. Kaydetmeden önce bunları kaldırın.",
                 button("Desteklenmeyen ayarları kaldır", () =>
                   setForm((row) => ({
                     ...row,
                     rotate_on_unlock: false,
                     backup_directory: "db",
                     allow_plaintext_backup: false,
-                    post_auth_action: Object.hasOwn(
-                      supported,
-                      row.post_auth_action,
-                    )
-                      ? row.post_auth_action
-                      : "none",
-                    rename_admin: agentSupportsLocalActions && row.rename_admin,
+                    post_auth_action: "none",
+                    post_auth_delay_minutes: 0,
+                    rename_admin: false,
                   })),
                 ),
               ),
@@ -2448,6 +2408,7 @@
                     }),
                     (0, t.jsxs)(g.d, {
                       label: "İşlem",
+                      popoverProps: { shouldCloseOnScroll: false, shouldBlockScroll: true },
                       selectedKeys: new Set([s || "all"]),
                       disallowEmptySelection: true,
                       onSelectionChange: (e) => {
@@ -2534,6 +2495,7 @@
                       children: [
                         (0, t.jsxs)(g.d, {
                           "aria-label": "Sayfa boyutu",
+                          popoverProps: { shouldCloseOnScroll: false, shouldBlockScroll: true },
                           selectedKeys: new Set([String(P)]),
                           disallowEmptySelection: true,
                           onSelectionChange: (e) =>
@@ -2790,11 +2752,14 @@
             );
           focusable()[0]?.focus({ preventScroll: true });
           function handleKey(event) {
-            const dialogs = document.querySelectorAll('[role="dialog"]');
+            const visible = (element) =>
+              element.getClientRects().length > 0 &&
+              !element.closest('[hidden],[aria-hidden="true"],[inert]');
+            const dialogs = Array.from(document.querySelectorAll('[role="dialog"]')).filter(visible);
             if (
-              dialogs[dialogs.length - 1] !== panel ||
+              dialogs.at(-1) !== panel ||
               event.defaultPrevented ||
-              document.querySelector('[role="listbox"]')
+              Array.from(document.querySelectorAll('[role="listbox"]')).some(visible)
             )
               return;
             if (event.key === "Escape") {

@@ -865,8 +865,9 @@
         const visible = (doc?.models || []).filter((model) => {
           if (location !== "all" && model.module !== location) return false;
           const labels = assigned.filter((entry) => entry.model_id === model.id).map((entry) => entry.label);
+          const kind = modelKinds.find(([key]) => key === model.module)?.[1];
           const terms = normalizeQuery([model.title, model.id, model.filename, model.ollama_name,
-            remoteLink(model.url)?.hostname, ...labels].join(" "));
+            remoteLink(model.url)?.hostname, kind, labels.join(" ") || "Atanmamış"].join(" "));
           return words.every((word) => terms.includes(word));
         });
         const operation = doc?.operation;

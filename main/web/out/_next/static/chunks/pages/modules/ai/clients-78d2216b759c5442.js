@@ -47,36 +47,37 @@
           if (!s || !m) return;
           N([]);
           setReportFailed(false);
-          let e = !1,
-            l = async function () {
-              let s =
-                arguments.length > 0 && void 0 !== arguments[0] && arguments[0];
-              s && w(!0);
-              try {
-                let s = await fetch(
-                  ""
-                    .concat(S.tE, "/client/clients/")
-                    .concat(m, "/zombie_reports/"),
-                );
-                if (!s.ok) throw Error("HTTP ".concat(s.status));
-                let l = await s.json();
-                if (!Array.isArray(l)) throw new Error();
-                if (!e) {
-                  N(l);
-                  setReportFailed(false);
-                }
-              } catch (s) {
-                if (!e) setReportFailed(true);
-              } finally {
-                !e && s && w(!1);
+          let closed = false;
+          let nextRefresh;
+          let controller;
+          async function refresh() {
+            controller = new AbortController();
+            const timeout = window.setTimeout(() => controller.abort(), 15000);
+            try {
+              const response = await fetch(S.tE + "/client/clients/" + m + "/zombie_reports/", {signal:controller.signal});
+              if (!response.ok) throw new Error();
+              const rows = await response.json();
+              if (!Array.isArray(rows)) throw new Error();
+              if (!closed) {
+                N(rows);
+                setReportFailed(false);
               }
-            };
-          l(!0);
-          let a = window.setInterval(() => {
-            l();
-          }, 1e4);
+            } catch {
+              if (!closed) setReportFailed(true);
+            } finally {
+              window.clearTimeout(timeout);
+              if (!closed) {
+                w(false);
+                nextRefresh = window.setTimeout(refresh, 10000);
+              }
+            }
+          }
+          w(true);
+          refresh();
           return () => {
-            ((e = !0), window.clearInterval(a));
+            closed = true;
+            window.clearTimeout(nextRefresh);
+            controller.abort();
           };
         }, [s, m]);
         let _ = y.length > 0 ? y[0] : null;
@@ -266,42 +267,11 @@
         });
       };
       var z = l(6493);
-      function VncConsole({ uuid }) {
-        const [session, setSession] = n.useState({ message: "Ağ geçidi denetleniyor…" });
-        n.useEffect(() => {
-          const controller = new AbortController();
-          async function load() {
-            try {
-              const response = await fetch("/api/vnc/gateway", { signal: controller.signal, cache: "no-store" });
-              if (!response.ok) throw new Error();
-              const { url } = await response.json();
-              if (controller.signal.aborted) return;
-              if (!url) {
-                setSession({ message: "Güvenli VNC ağ geçidi yapılandırılmamış." });
-                return;
-              }
-              const base = new URL(url);
-              if (base.protocol !== "https:" || base.username || base.password || base.search || base.hash) throw new Error();
-              base.pathname = base.pathname.replace(/\/$/, "") + "/session/" + encodeURIComponent(uuid);
-              setSession({ src: base.href });
-            } catch {
-              if (!controller.signal.aborted) setSession({ error: true, message: "VNC ağ geçidi adresi alınamadı." });
-            }
-          }
-          load();
-          return () => controller.abort();
-        }, [uuid]);
-        if (session.src) return a.jsx("iframe", {
-          className: "w-full h-full border-0", src: session.src,
-          referrerPolicy: "no-referrer", title: "VNC konsolu",
-        });
-        return a.jsx("div", {
-          className: "flex items-center justify-center h-full",
-          children: a.jsx("p", { role: session.error ? "alert" : "status", children: session.message }),
-        });
-      }
+      const VncDialog = n.lazy(() =>
+        import("/ui/vnc.js").then(({ createVncDialog }) => ({ default: createVncDialog(n) })),
+      );
       const Envanter = n.lazy(() =>
-        import("/ui/istemci-envanteri-bed80ae8df125015.js").then(({ createInventoryPage }) => ({
+        import("/ui/istemci-envanteri-010406e013d9c70d.js").then(({ createInventoryPage }) => ({
           default: createInventoryPage(n, z.A, A, "ai", moduleUi.Icon),
         })),
       );
@@ -313,11 +283,18 @@
             clearStatus: () => router.replace(router.pathname, undefined, { shallow: true }),
           }));
       }
-      function A({ records, verify }) {
+      function A({ records, verify, onlineIds }) {
         const [filter, setFilter] = n.useState(null);
+        const [openError, setOpenError] = n.useState("");
+        const [connecting, setConnecting] = n.useState(null);
+        const requestId = n.useRef(0);
+        const latest = n.useRef();
+        latest.current = { records, onlineIds };
+        const online = row => onlineIds.has(row.pmys_device_id);
         const queryId = n.useRef(0);
         const simulationId = n.useRef(0);
         n.useEffect(() => () => {
+          requestId.current++;
           queryId.current++;
           simulationId.current++;
         }, []);
@@ -352,18 +329,31 @@
               if (id === queryId.current) I(false);
             }
           },
-          { isOpen: V, onOpen: D, onOpenChange: G } = (0, m.j)(),
+          { isOpen: V, onOpen: D, onClose: closeVnc } = (0, m.j)(),
           { isOpen: W, onOpen: M, onOpenChange: Z } = (0, m.j)(),
           { isOpen: J, onOpen: H, onOpenChange: Q } = (0, m.j)(),
           [selectedDevice, ee] = (0, n.useState)(null),
           $ = selectedDevice && records.find(row => identity(row) === identity(selectedDevice)),
-          openDevice = async (row, open) => {
+          openDevice = async (row, open, remote = false) => {
+            const id = ++requestId.current;
+            setOpenError("");
+            setConnecting(remote ? identity(row) : null);
             try {
-              const [current] = await verify([row]);
+              const [current] = await verify([row], {requireOnline: remote});
+              if (id !== requestId.current) return;
+              if (!current || identity(current) !== identity(row) ||
+                  !latest.current.records.some(item => identity(item) === identity(row))) {
+                throw new Error("İstemci kaydı değişti. Listeyi yenileyin.");
+              }
+              if (remote && !latest.current.onlineIds.has(row.pmys_device_id)) {
+                throw new Error("İstemci çevrimdışı.");
+              }
               ee(current);
               open();
             } catch (failure) {
-              alert(failure.message);
+              if (id === requestId.current) setOpenError(failure.message || "İstemci doğrulanamadı.");
+            } finally {
+              if (id === requestId.current) setConnecting(null);
             }
           },
           [es, el] = (0, n.useState)(""),
@@ -381,13 +371,14 @@
                       "".concat(S.tE, "/client/ai/simulate_package/"),
                       {
                         client_uuid: $.uuid,
-                        package_name: es,
+                        package_name: es.trim(),
                         action: "remove",
                       },
                       { timeout: 1e4 },
                     )
                   ).data.job_id,
                   s = !1;
+                if (!e) throw Error("Simülasyon için görev numarası alınamadı.");
                 for (let l = 0; l < 100; l += 1) {
                   await new Promise((e) => setTimeout(e, 2e3));
                   if (id !== simulationId.current) return;
@@ -399,10 +390,15 @@
                   );
                   if (id !== simulationId.current) return;
                   if ("completed" === l.data.status) {
+                    const analysis = l.data.analysis_data;
+                    if (!analysis || typeof analysis.impact_summary !== "string" || !analysis.impact_summary.trim() ||
+                        !Number.isFinite(Number(analysis.risk_score)) || !Array.isArray(analysis.affected_critical_services || [])) {
+                      throw Error("Paket analizi tamamlandı ancak geçerli bir sonuç alınamadı.");
+                    }
                     (ei(l.data.analysis_data), (s = !0));
                     break;
                   }
-                  if ("failed" === l.data.status)
+                  if (["failed", "cancelled", "canceled", "timeout"].includes(l.data.status))
                     throw Error(
                       l.data.error_message || "Ajan sorgusu başarısız oldu.",
                     );
@@ -430,44 +426,25 @@
             }
           },
           resetSimulation = () => { simulationId.current++; en(false); ei(null); };
+        n.useEffect(() => {
+          if (V && !$) closeVnc();
+        }, [V, $, closeVnc]);
         return (
 
           (0, a.jsxs)(a.Fragment, {
             children: [
-              (0, a.jsx)(u.Y, {
-                classNames: { body: "p-0", base: "max-w-none" },
-                isOpen: V && Boolean($),
-                size: "full",
-                onOpenChange: G,
-                children: (0, a.jsx)(j.g, {
-                  children: (e) =>
-                    (0, a.jsxs)(a.Fragment, {
-                      children: [
-                        (0, a.jsxs)(p.c, {
-                          className: "flex-shrink-0",
-                          children: [
-                            "VNC konsolu · ",
-                            null == $ ? void 0 : $.hostname,
-                          ],
-                        }),
-                        (0, a.jsx)(f.h, {
-                          className: "p-0 h-[calc(100vh-64px)]",
-                          children: V && $ ? a.jsx(VncConsole, { uuid: $.uuid }, $.uuid) : null,
-                        }),
-                        (0, a.jsx)(g.q, {
-                          className: "flex-shrink-0",
-                          children: (0, a.jsx)(v.T, {
-                            className: "pm-button",
-                            "data-tone": "neutral",
-                            color: "default",
-                            variant: "light",
-                            onPress: e,
-                            children: "Kapat",
-                          }),
-                        }),
-                      ],
-                    }),
-                }),
+              openError && a.jsxs("div", {
+                className: "inventory-error", role: "alert",
+                children: [openError, a.jsx("button", {
+                  type: "button", className: "inventory-reload",
+                  onClick: () => setOpenError(""), children: "Kapat",
+                })],
+              }),
+              V && $ && a.jsx(n.Suspense, {
+                fallback: a.jsx("p", {role: "status", children: "VNC konsolu açılıyor…"}),
+                children: a.jsx(VncDialog, {
+                  deviceId: $.pmys_device_id, uuid: $.uuid, name: $.hostname, onClose: closeVnc,
+                }, identity($)),
               }),
               (0, a.jsxs)("section", {
                 className: "pm-data-section",
@@ -537,7 +514,7 @@
                               (0, a.jsx)(d.e, { children: "IP ve MAC" }),
                               (0, a.jsx)(d.e, { children: "Bilgisayar adı" }),
                               (0, a.jsx)(d.e, { children: "A\xe7ıklama" }),
-                              (0, a.jsx)(d.e, { children: "Etkinlik durumu" }),
+                              (0, a.jsx)(d.e, { children: "Bağlantı" }),
                               (0, a.jsx)(d.e, { children: "İşlemler" }),
                             ],
                           }),
@@ -574,13 +551,13 @@
                                         (0, a.jsx)(x.w, {
                                           children: (0, a.jsx)(r.R, {
                                             color:
-                                              "Online" === e.status
+                                              online(e)
                                                 ? "success"
                                                 : "danger",
                                             variant: "flat",
                                             children:
-                                              "Online" === e.status
-                                                ? "Aktif"
+                                              online(e)
+                                                ? "Çevrimiçi"
                                                 : "\xc7evrimdışı",
                                           }),
                                         }),
@@ -590,13 +567,16 @@
                                             children: [
                                               (0, a.jsx)(v.T, {
                                                 className: "pm-button",
-                                                "data-tone": "warning",
-                                                color: "warning",
+                                                "data-tone": "neutral",
+                                                color: "default",
                                                 size: "sm",
                                                 variant: "flat",
-                                                onPress: () => {
-                                                  openDevice(e, D);
-                                                },
+                                                title: online(e) ? (e.hostname || e.uuid) + " için uzak masaüstü bağlantısı" : "İstemci çevrimdışı",
+                                                "aria-haspopup": "dialog",
+                                                isDisabled: !online(e),
+                                                isLoading: connecting === identity(e),
+                                                startContent: a.jsx(moduleUi.Icon, {name: "monitor", size: 16, "aria-hidden": true}),
+                                                onPress: () => openDevice(e, D, true),
                                                 children: "VNC",
                                               }),
                                               (0, a.jsx)(v.T, {

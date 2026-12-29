@@ -1,0 +1,163 @@
+dialog.pm-vnc-dialog {
+  position: fixed;
+  inset: 0;
+  width: min(470px, calc(100vw - 28px));
+  height: min(356px, 96dvh);
+  max-width: none;
+  max-height: none;
+  box-sizing: border-box;
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--pm-line,#dce3ec);
+  border-radius: 14px;
+  background: var(--pm-surface,#fff);
+  color: var(--pm-ink,#122039);
+  box-shadow: 0 16px 60px #0f172a3d;
+}
+dialog.pm-vnc-dialog[data-size="large"] { width: min(1640px,96vw); height: 93dvh; }
+dialog.pm-vnc-dialog[data-size="wide"] { width: 100vw; height: 100dvh; border: 0; border-radius: 0; }
+dialog.pm-vnc-dialog::backdrop { background: #0f172a88; }
+html:has(.pm-vnc-dialog[open]) { overflow: hidden; scrollbar-gutter: auto; }
+body:has(.pm-vnc-dialog[open]) { overflow: hidden; }
+.pm-vnc-stage {
+  display: grid;
+  grid-template: auto minmax(0,1fr) / minmax(0,1fr);
+  width: 100%;
+  height: 100%;
+  background: var(--pm-surface,#fff);
+  color: var(--pm-ink,#122039);
+}
+.pm-vnc-stage:fullscreen { width: 100vw; height: 100dvh; }
+.pm-vnc-stage iframe { display: block; width: 100%; height: 100%; min-height: 0; border: 0; border-radius: 0; }
+.pm-vnc-stage > p { margin: auto; padding: 22px; text-align: center; color: var(--pm-muted); }
+.pm-vnc-stage > p[role="alert"] { color: var(--pm-danger,#b91c1c); }
+.pm-vnc-stage .pm-vnc-bar,
+.pm-vnc-name, .pm-vnc-options, .pm-vnc-end, .pm-vnc-time, .pm-vnc-quality {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+}
+.pm-vnc-stage .pm-vnc-bar {
+  box-sizing: border-box;
+  min-height: 55px;
+  gap: 12px;
+  padding: 9px 14px 9px 18px;
+  background: var(--pm-surface,#fff);
+  border-bottom: 1px solid var(--pm-line,#dce3ec);
+  font: 500 13px/1.4 var(--pm-font,system-ui);
+}
+.pm-vnc-name { flex: 1; gap: 10px; }
+.pm-vnc-stage .pm-vnc-name h2 {
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  color: inherit;
+  font: 650 15px/1.45 var(--pm-font,system-ui);
+  letter-spacing: -.2px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pm-vnc-monitor { display: flex; color: #2563eb; }
+.pm-vnc-monitor svg { width: 20px; height: 20px; }
+.dark .pm-vnc-monitor { color: #93c5fd; }
+.pm-vnc-live { width: 7px; height: 7px; flex: none; background: #10b981; border-radius: 50%; box-shadow: 0 0 0 3px #10b9811a; }
+.pm-vnc-resolution, .pm-vnc-time { white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--pm-muted,#52637a); }
+.pm-vnc-time { margin-right: 5px; gap: 5px; font-size: 13px; }
+.pm-vnc-time[data-ending="true"] { color: #dc2626; }
+.pm-vnc-end { flex: none; gap: 6px; }
+.pm-vnc-options { flex: none; }
+.pm-vnc-stage .pm-vnc-bar button,
+.pm-vnc-stage .pm-vnc-quality {
+  box-sizing: border-box;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  height: 34px;
+  gap: 6px;
+  margin: 0;
+  padding: 0 8px;
+  border: 1px solid var(--pm-line,#dce3ec);
+  border-radius: 8px;
+  background: var(--pm-surface,#fff);
+  color: inherit;
+  box-shadow: none;
+  font: 600 13px/1 var(--pm-font,system-ui);
+  cursor: pointer;
+}
+.pm-vnc-stage .pm-vnc-bar button:not(:disabled):hover, .pm-vnc-stage .pm-vnc-quality:hover { background: var(--pm-soft,#f1f5f9); border-color: var(--pm-strong-line,#94a3b8); }
+.pm-vnc-stage .pm-vnc-bar button:focus-visible, .pm-vnc-stage .pm-vnc-quality:focus-within { outline: 2px solid #60a5fa; outline-offset: 2px; }
+.pm-vnc-stage .pm-vnc-bar button.pm-vnc-mode { color: #1d4ed8; border-color: #bfdbfe; background: #eff6ff; padding: 0 11px; }
+.pm-vnc-stage .pm-vnc-bar button.pm-vnc-mode[data-locked="true"] { color: #6d28d9; border-color: #ddd6fe; background: #f5f3ff; }
+.dark .pm-vnc-stage .pm-vnc-bar button.pm-vnc-mode { background: #1e3a5f; color: #bfdbfe; border-color: #315888; }
+.dark .pm-vnc-stage .pm-vnc-bar button.pm-vnc-mode[data-locked="true"] { background: #35275b; color: #ede9fe; border-color: #5b4890; }
+.pm-vnc-stage .pm-vnc-bar button:disabled { cursor: default; opacity: 1; }
+.pm-vnc-stage .pm-vnc-bar button.pm-vnc-close { background: transparent; border-color: transparent; }
+.pm-vnc-stage .pm-vnc-bar button.pm-vnc-close:hover { color: #b91c1c; background: #fef2f2; border-color: #fecaca; }
+.pm-vnc-stage .pm-vnc-quality {
+  position: relative;
+  padding: 0;
+}
+.pm-vnc-quality > svg { position: absolute; left: 8px; pointer-events: none; }
+.pm-vnc-quality::after {
+  content: "";
+  position: absolute;
+  right: 11px;
+  top: calc(50% - 4px);
+  width: 6px;
+  height: 6px;
+  transform: rotate(45deg);
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  pointer-events: none;
+}
+.pm-vnc-stage .pm-vnc-bar .pm-vnc-quality select {
+  width: auto;
+  height: 100%;
+  min-height: 0;
+  padding: 0 25px 0 31px;
+  cursor: pointer;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  outline: 0;
+  box-shadow: none;
+  font: inherit;
+  appearance: none;
+  border-radius: inherit;
+}
+@media (max-width: 950px) {
+  .pm-vnc-resolution { display: none; }
+  .pm-vnc-stage .pm-vnc-bar { gap: 7px; padding-inline: 10px; }
+}
+@media (max-width: 740px) {
+  dialog.pm-vnc-dialog[data-size="large"] { width: 100vw; height: 100dvh; border: 0; border-radius: 0; }
+  .pm-vnc-stage .pm-vnc-bar { flex-wrap: wrap; padding: 7px 10px; }
+  .pm-vnc-stage .pm-vnc-options { order: 3; flex: 1 0 100%; justify-content: space-between; gap: 5px; }
+  .pm-vnc-time { margin: 0; }
+  .pm-vnc-time svg, .pm-vnc-quality svg { display: none; }
+  .pm-vnc-stage .pm-vnc-bar button.pm-vnc-mode, .pm-vnc-stage .pm-vnc-quality { padding: 0 5px; font-size: 12px; }
+  .pm-vnc-stage .pm-vnc-bar .pm-vnc-quality { padding: 0; }
+  .pm-vnc-stage .pm-vnc-bar .pm-vnc-quality select { padding-inline: 8px 22px; }
+  .pm-vnc-stage .pm-vnc-name h2 { font-size: 14px; }
+}
+@media (max-width: 368px) {
+  .pm-vnc-mode svg { display: none; }
+  .pm-vnc-stage .pm-vnc-bar { padding-inline: 6px; }
+  .pm-vnc-stage .pm-vnc-bar .pm-vnc-quality select { padding-inline: 5px 17px; }
+  .pm-vnc-quality::after { right: 7px; }
+}
+@media (max-width: 339px) {
+  .pm-vnc-stage .pm-vnc-options { gap: 3px; }
+  .pm-vnc-stage .pm-vnc-options button.pm-vnc-mode { padding-inline: 4px; }
+  .pm-vnc-stage .pm-vnc-options .pm-vnc-time { font-size: 12px; }
+}
+@media(max-height: 500px) and (min-width: 580px) {
+  .pm-vnc-stage .pm-vnc-bar { min-height: 0; padding-block: 4px; flex-wrap: nowrap; }
+  .pm-vnc-stage .pm-vnc-options { order: 0; flex: none; }
+  .pm-vnc-resolution, .pm-vnc-stage .pm-vnc-mode svg, .pm-vnc-quality svg { display: none; }
+  .pm-vnc-stage .pm-vnc-bar .pm-vnc-quality select { padding-left: 8px; }
+}

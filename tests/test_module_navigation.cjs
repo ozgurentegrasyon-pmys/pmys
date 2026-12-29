@@ -5,24 +5,17 @@ const { test } = require("node:test");
 const vm = require("node:vm");
 const web = path.join(__dirname, "../main/web/out");
 const pages = path.join(web, "_next/static/chunks/pages");
-const shell = readdirSync(pages).find((name) =>
-  /^_app-[a-f0-9]+\.js$/.test(name),
-);
-const host = { self: { webpackChunk_N_E: [] } };
+const shell = readdirSync(pages).find((name) => /^_app-[a-f0-9]+\.js$/.test(name));
+const host = { URLSearchParams, self: { webpackChunk_N_E: [] } };
 vm.runInNewContext(readFileSync(path.join(pages, shell), "utf8"), host);
-const factories = host.self.webpackChunk_N_E.flatMap((chunk) =>
-  Object.values(chunk[1]),
-);
-const factory = factories.find((fn) =>
-  /function ModuleNavigation\(/.test(fn.toString()),
-);
+const factories = host.self.webpackChunk_N_E.flatMap((chunk) => Object.values(chunk[1]));
+const factory = factories.find((fn) => /function ModuleNavigation\(/.test(fn.toString()));
 assert.ok(factory, "Ortak modül gezintisi bulunmalı");
 const React = {
+  useMemo: (create) => create(),
+  useCallback: (callback) => callback,
   useRef: (current) => ({ current }),
-  useState: (initial) => [
-    typeof initial === "function" ? initial() : initial,
-    () => {},
-  ],
+  useState: (initial) => [typeof initial === "function" ? initial() : initial, () => {}],
   useEffect: () => {},
   createElement: (type, props, ...children) => ({
     type,
@@ -45,11 +38,9 @@ imports.d = (target, defs) => {
 const api = {};
 factory({}, api, imports);
 const symbols = new Set(
-  [
-    ...readFileSync(path.join(web, "ui/ikonlar.svg"), "utf8").matchAll(
-      /<symbol id="([^"]+)"/g,
-    ),
-  ].map((match) => match[1]),
+  [...readFileSync(path.join(web, "ui/ikonlar.svg"), "utf8").matchAll(/<symbol id="([^"]+)"/g)].map(
+    (match) => match[1],
+  ),
 );
 function find(node, match, output = []) {
   if (node && typeof node === "object") {
@@ -72,10 +63,7 @@ const nativeScreens = {
 const embeddedGroups = {
   aeks: [
     ["Genel görünüm", [""]],
-    [
-      "Cihazlar",
-      ["cihazlar", "tum-cihazlar", "cevrimici", "kimliksiz", "istatistikler"],
-    ],
+    ["Cihazlar", ["cihazlar", "tum-cihazlar", "cevrimici", "kimliksiz", "istatistikler"]],
     ["Erişim", ["onay", "izinler"]],
     ["Ağ keşfi", ["ag-kesfi"]],
     ["Güvenlik", ["tehditler", "sorgular", "butunluk", "oneriler"]],
@@ -99,10 +87,7 @@ function screenByKey(id, key) {
 }
 
 function expectedGroups(id) {
-  return (
-    embeddedGroups[id] ||
-    nativeScreens[id].map((key) => [screenByKey(id, key).label, [key]])
-  );
+  return embeddedGroups[id] || nativeScreens[id].map((key) => [screenByKey(id, key).label, [key]]);
 }
 
 function screenHref(id, screen) {
@@ -115,8 +100,7 @@ function screenHref(id, screen) {
 
 function visibleLabel(node) {
   if (typeof node === "string") return node;
-  if (!node?.children || node.props["aria-hidden"] || node.type === api.Icon)
-    return "";
+  if (!node?.children || node.props["aria-hidden"] || node.type === api.Icon) return "";
   return node.children.map(visibleLabel).join("").trim();
 }
 
@@ -141,10 +125,7 @@ function assertCurrent(links, href, states) {
 function assertNavigation(id, router, selected) {
   const groups = expectedGroups(id);
   const menu = api.ModuleNavigation({ id, router });
-  assert.equal(
-    find(menu, (node) => ["select", "option"].includes(node.type)).length,
-    0,
-  );
+  assert.equal(find(menu, (node) => ["select", "option"].includes(node.type)).length, 0);
   const tabs = find(menu, (node) => hasClass(node, "pm-nav-link"));
   assert.equal(tabs.length, groups.length);
   const tabHref = (keys) => screenHref(id, screenByKey(id, keys[0]));
@@ -177,12 +158,7 @@ function assertNavigation(id, router, selected) {
 function assertOverviewCards(id, groups) {
   const cards = find(api.OverviewTools({ id }), isLink);
   const expected = new Map(
-    groups
-      .slice(1)
-      .map(([label, keys]) => [
-        screenHref(id, screenByKey(id, keys[0])),
-        label,
-      ]),
+    groups.slice(1).map(([label, keys]) => [screenHref(id, screenByKey(id, keys[0])), label]),
   );
   assert.equal(cards.length, expected.size);
   for (const card of cards) {
@@ -208,12 +184,7 @@ test("Uyumluluk raporu ve günlük filtreleri geçmişteki adresle geri yükleni
     ["ekran=gunlukler&page=-2", "gunlukler", "logs/"],
     ["ekran=ajanlar&id=ofis", "ajanlar", "clients/"],
   ];
-  for (const [query, key, framePath] of [
-    ...history,
-    ...backward,
-    ...forward,
-    ...otherFilters,
-  ]) {
+  for (const [query, key, framePath] of [...history, ...backward, ...forward, ...otherFilters]) {
     activeRoute = routeInfo("/modules/compliance/?" + query);
     const screen = api.currentScreen("compliance", activeRoute);
     assert.equal(screen.key, key);
@@ -225,38 +196,29 @@ test("Uyumluluk raporu ve günlük filtreleri geçmişteki adresle geri yükleni
   }
 });
 
-for (const id of [
-  ...Object.keys(nativeScreens),
-  ...Object.keys(embeddedGroups),
-]) {
-  test(
-    id +
-      " ekranlarında üst sekmeler, alt bağlantılar ve kartlar doğru adresi açar",
-    () => {
-      const definition = api.modules[id];
-      const groups = expectedGroups(id);
-      const keys = groups.flatMap(([, keys]) => keys);
-      assert.equal(new Set(keys).size, keys.length);
-      assert.deepEqual(
-        Array.from(definition.screens, (screen) => screen.key).sort(),
-        [...keys].sort(),
-      );
-      assert.ok(symbols.has(definition.icon));
-      for (const selected of definition.screens) {
-        assert.ok(symbols.has(selected.icon), selected.icon);
-        const router = routeInfo(screenHref(id, selected));
-        assert.equal(api.currentScreen(id, router).key, selected.key);
-        assertNavigation(id, router, selected);
-      }
-      const unknown = routeInfo(
-        "/modules/" + id + "/bilinmeyen/?ekran=bilinmeyen",
-      );
-      const fallback = api.currentScreen(id, unknown);
-      assert.equal(fallback.key, "");
-      assertNavigation(id, unknown, fallback);
-      assertOverviewCards(id, groups);
-    },
-  );
+for (const id of [...Object.keys(nativeScreens), ...Object.keys(embeddedGroups)]) {
+  test(id + " ekranlarında üst sekmeler, alt bağlantılar ve kartlar doğru adresi açar", () => {
+    const definition = api.modules[id];
+    const groups = expectedGroups(id);
+    const keys = groups.flatMap(([, keys]) => keys);
+    assert.equal(new Set(keys).size, keys.length);
+    assert.deepEqual(
+      Array.from(definition.screens, (screen) => screen.key).sort(),
+      [...keys].sort(),
+    );
+    assert.ok(symbols.has(definition.icon));
+    for (const selected of definition.screens) {
+      assert.ok(symbols.has(selected.icon), selected.icon);
+      const router = routeInfo(screenHref(id, selected));
+      assert.equal(api.currentScreen(id, router).key, selected.key);
+      assertNavigation(id, router, selected);
+    }
+    const unknown = routeInfo("/modules/" + id + "/bilinmeyen/?ekran=bilinmeyen");
+    const fallback = api.currentScreen(id, unknown);
+    assert.equal(fallback.key, "");
+    assertNavigation(id, unknown, fallback);
+    assertOverviewCards(id, groups);
+  });
 }
 
 test("Desteklenmeyen politika yalnız önceki atamanın sahibinde kalır", () => {
@@ -268,7 +230,7 @@ test("Desteklenmeyen politika yalnız önceki atamanın sahibinde kalır", () =>
   ];
   const owners = [new Set(["11"]), new Set()];
   const wanted = (chosen, existing) =>
-    chosen.filter(rule => api.canAssignPolicy(rule, existing)).map(rule => rule.id);
+    chosen.filter((rule) => api.canAssignPolicy(rule, existing)).map((rule) => rule.id);
   assert.deepEqual(wanted(rules, owners[0]), [11, 13, 14]);
   assert.deepEqual(wanted(rules, owners[1]), [13, 14]);
   assert.deepEqual(wanted(rules.slice(1), owners[0]), [13, 14]);
@@ -286,7 +248,7 @@ test("Modül yüklenirken ve sayfa değiştiğinde dışarı tıklayınca menü 
   const header = {
     contains: menu.contains,
     querySelector: () => ({ getAttribute: () => "false" }),
-    querySelectorAll: () => menu.open ? [menu] : [],
+    querySelectorAll: () => (menu.open ? [menu] : []),
   };
   const bind = vm.runInNewContext("(" + source.slice(start, end) + ")", { document, window });
   const cleanup = bind(header, () => {});
@@ -317,12 +279,15 @@ test("Modül hatasında yeniden deneme aynı adresi açar, yetki hatasında içe
   const useState = React.useState;
   const state = [];
   let index;
-  React.useState = initial => {
+  React.useState = (initial) => {
     const key = index++;
     if (!(key in state)) state[key] = initial;
-    return [state[key], next => {
-      state[key] = typeof next === "function" ? next(state[key]) : next;
-    }];
+    return [
+      state[key],
+      (next) => {
+        state[key] = typeof next === "function" ? next(state[key]) : next;
+      },
+    ];
   };
   const render = () => {
     index = 0;
@@ -333,13 +298,13 @@ test("Modül hatasında yeniden deneme aynı adresi açar, yetki hatasında içe
     frame.props.onLoad({ currentTarget: { contentDocument: { defaultView: { performance } } } });
   };
   try {
-    const isFrame = node => node.type === "iframe";
-    const isRetry = node => node.type === "button" && node.children.includes("Yeniden dene");
+    const isFrame = (node) => node.type === "iframe";
+    const isRetry = (node) => node.type === "button" && node.children.includes("Yeniden dene");
     const initial = find(render(), isFrame)[0];
     load(initial, 503);
     const failed = render();
     assert.equal(find(failed, isFrame).length, 0);
-    assert.equal(find(failed, node => node.props.role === "alert").length, 1);
+    assert.equal(find(failed, (node) => node.props.role === "alert").length, 1);
     find(failed, isRetry)[0].props.onClick();
     const second = find(render(), isFrame)[0];
     assert.notEqual(second.props.key, initial.props.key);
@@ -348,8 +313,113 @@ test("Modül hatasında yeniden deneme aynı adresi açar, yetki hatasında içe
     const denied = render();
     assert.equal(find(denied, isFrame).length, 0);
     assert.equal(find(denied, isRetry).length, 0);
-    assert.equal(find(denied, node => node.children.includes("Bu sayfayı görüntüleme yetkiniz yok.")).length, 1);
+    assert.equal(
+      find(denied, (node) => node.children.includes("Bu sayfayı görüntüleme yetkiniz yok.")).length,
+      1,
+    );
   } finally {
     React.useState = useState;
+  }
+});
+
+for (const id of ["aeks", "compliance"]) {
+  test(id + " alt sayfaları başlıktan yönetilir, içerik ikinci bir karta alınmaz", () => {
+    const dir = path.join(pages, "modules");
+    const file = readdirSync(dir).find((name) => name.startsWith(id + "-") && name.endsWith(".js"));
+    const context = { self: { webpackChunk_N_E: [] } };
+    vm.runInNewContext(readFileSync(path.join(dir, file), "utf8"), context);
+    const page = Object.values(context.self.webpackChunk_N_E[0][1]).find((fn) =>
+      fn.toString().includes("moduleUi.currentScreen"),
+    );
+    const jsx = (type, { children, ...props }) => React.createElement(type, props, children);
+    const load = (key) => {
+      if (key === 81011) return api;
+      if (key === 7876) return { jsx, jsxs: jsx };
+      return imports(key);
+    };
+    Object.assign(load, { n: imports.n, d: imports.d, r() {} });
+    const exports = {};
+    page({}, exports, load);
+    for (const screen of api.modules[id].screens.filter((item) => item.key)) {
+      activeRoute = routeInfo(screenHref(id, screen));
+      const tree = exports.default();
+      const [heading] = find(tree, (node) => node.type === "header");
+      const [nav] = find(heading, (node) => node.type === api.SectionNavigation);
+      assert.equal(nav.props.screen, screen);
+      const workspace = api.EmbeddedWorkspace({ id, screen });
+      const body = workspace.type(workspace.props);
+      assert.equal(find(body, (node) => node.type === api.SectionNavigation).length, 0);
+      assert.equal(hasClass(body, "pm-card"), false);
+    }
+  });
+}
+
+test("Dar ekranda kısalan sekmeler tam erişilebilir adlarını korur", () => {
+  for (const id of ["ai", "policy", "aeks", "compliance"]) {
+    const menu = api.ModuleNavigation({ id, router: routeInfo("/modules/" + id + "/") });
+    const groups = expectedGroups(id);
+    const tabs = find(menu, (node) => hasClass(node, "pm-nav-link"));
+    assert.equal(tabs.length, groups.length);
+    for (const [index, tab] of tabs.entries()) {
+      const short = find(tab, (node) => hasClass(node, "pm-nav-compact"));
+      if (short.length || index === 0) {
+        assert.equal(short.length, 1);
+        assert.equal(short[0].props["aria-hidden"], true);
+        assert.equal(tab.props["aria-label"], groups[index][0]);
+      }
+    }
+    const tools = find(menu, (node) => node.props.id === "pm-assistant-tools");
+    assert.equal(tools.length, id === "ai" ? 1 : 0);
+  }
+});
+
+test("Modül sekmelerinde klavye odağı ilk ve son bağlantıda durur", () => {
+  const menu = api.ModuleNavigation({ id: "ai", router: routeInfo("/modules/ai/") });
+  const [strip] = find(menu, (node) => hasClass(node, "pm-nav-tabs"));
+  let current = 1;
+  const links = strip.children.map((_, index) => ({
+    focus: () => {
+      current = index;
+    },
+  }));
+  function press(key, shiftKey = false) {
+    let handled = false;
+    strip.props.onKeyDown({
+      key,
+      shiftKey,
+      target: links[current],
+      currentTarget: { querySelectorAll: () => links },
+      preventDefault: () => {
+        handled = true;
+      },
+    });
+    return handled;
+  }
+  assert.equal(press("End"), true);
+  assert.equal(current, links.length - 1);
+  press("ArrowRight");
+  assert.equal(current, links.length - 1);
+  press("Home");
+  press("ArrowLeft");
+  assert.equal(current, 0);
+  press("ArrowRight");
+  assert.equal(current, 1);
+  assert.equal(press("ArrowRight", true), false);
+  assert.equal(press("Tab"), false);
+  assert.equal(current, 1);
+});
+
+test("Görev ve günlük bağlantılarında soru işareti sonraki filtreleri silmez", () => {
+  for (const [section, key, value] of [
+    ["tasks", "status", "failed"],
+    ["audit", "category", "session"],
+  ]) {
+    activeRoute = { asPath: `/${section}/?q=Ankara?Birim&${key}=${value}&days=7#tablo` };
+    const { filters } = api.useHistoryPage("/api/" + section);
+    assert.equal(filters.q, "Ankara?Birim");
+    assert.equal(filters[key], value);
+    assert.equal(filters.days, "7");
+    activeRoute = { asPath: `/${section}/#tablo?days=30` };
+    assert.equal(api.useHistoryPage("/api/" + section).filtered, false);
   }
 });

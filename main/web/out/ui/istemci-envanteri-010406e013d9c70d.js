@@ -66,13 +66,13 @@ export function createInventoryPage(React, Layout, Workspace, module, Icon) {
       update();
       return () => { controller.abort(); clearTimeout(timer); };
     }, [revision]);
-    async function verify(rows) {
+    async function verify(rows, { requireOnline = false } = {}) {
       const current = await loadDeviceInventory(module);
-      const ready = recipients(current, onlineOnly);
+      const ready = recipients(current, onlineOnly || requireOnline);
       const matches = rows.map(row => ready.find(item => sameDevice(item, row)));
       if (current.moduleError || matches.some(row => !row)) {
         reload();
-        const message = onlineOnly
+        const message = onlineOnly || requireOnline
           ? "İstemcinin bağlantı durumu veya modül ataması değişti."
           : "İstemcinin modül bağlantısı değişti.";
         throw new Error(current.moduleError || message);
@@ -137,7 +137,10 @@ export function createInventoryPage(React, Layout, Workspace, module, Icon) {
           h("strong",null,record.hostname || record.uuid || "Adsız istemci"),h("small",null,record.uuid),h("small",null,seen(record.last_seen)))))
       ),
       data && !data.moduleError && view === "actions" && (rows.length ?
-        h(Workspace,{records:rows,reload,verify}) :
+        h(Workspace,{
+          records:rows, reload, verify,
+          onlineIds:new Set(devices.filter(item => item.device.online).map(item => item.device.id)),
+        }) :
         h("p",{role:"status",className:"inventory-note"},onlineOnly?"Modüle bağlı çevrimiçi istemci yok.":"Bu modüle bağlı istemci yok."))
     ));
   };

@@ -6,3 +6,10 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 dist/
+.mypy_cache/
+*.tmp
+*.bak
+*.orig
+*.swp
+*~
+.DS_Store

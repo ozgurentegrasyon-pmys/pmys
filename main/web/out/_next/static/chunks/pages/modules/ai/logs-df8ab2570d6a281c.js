@@ -58,6 +58,10 @@
         policy_logs: "/policy/policy_logs/",
         client_audit_logs: "/client/client_logs/?type=alerts",
       };
+      function alertText(details) {
+        const values = [details, details?.reason, details?.message, details?.description, details?.error, details?.summary];
+        return values.find(value => typeof value === "string" && value.trim()) || "Ayrıntı bulunamadı";
+      }
       function A() {
         const router = E.useRouter();
         const {tab, alert_type, page} = router.query;
@@ -146,10 +150,19 @@
           G(null);
           try {
             const response = await S.A.post(T.tE + "/client/ai/analyze_logs/",
-              {log_id:row.original_id}, {signal:request.signal});
-            if (analysis.current === request) G(response.data);
+              {log_id:row.original_id}, {signal:request.signal, timeout:430000});
+            if (analysis.current === request) {
+              const data = response.data;
+              const summary = typeof data?.ozet === "string" ? data.ozet.trim() : "";
+              const reason = typeof data?.kok_neden === "string" ? data.kok_neden.trim() : "";
+              if (summary || reason) G({ozet:summary || "Özet oluşturulamadı.", kok_neden:reason});
+              else G({error:typeof data?.error === "string" ? data.error : "Kayıt için analiz sonucu alınamadı."});
+            }
           } catch (failure) {
-            if (analysis.current === request) G({error:failure.response?.data?.error || "Kayıt incelenemedi."});
+            if (analysis.current === request) {
+              const message = failure.response?.data?.error || failure.response?.data?.detail;
+              G({error:typeof message === "string" ? message : "Kayıt incelenemedi."});
+            }
           } finally {
             if (analysis.current === request) W(false);
           }
@@ -172,7 +185,9 @@
                   ],
                   rows: A.map((e) => ({
                     key: e.id,
-                    policy_type_name: e.policy?.policy_type_name || "—",
+                    policy_type_name: e.policy?.policy_type_name === "auto_lock_screen" ? "Otomatik ekran kilidi"
+                      : e.policy?.policy_type_name === "password_expiration_interval" ? "Parola geçerlilik süresi"
+                      : e.policy?.policy_type_name || "—",
                     policy_name: e.policy?.name || "—",
                     assigned_to_username: e.assigned_to_username,
                     created_at: new Date(e.created_at).toLocaleString("tr-TR"),
@@ -386,12 +401,7 @@
                                                                   e.action
                                                                     ? " "
                                                                     : "",
-                                                                  (null ==
-                                                                  (t =
-                                                                    e.details_obj)
-                                                                    ? void 0
-                                                                    : t.reason) ||
-                                                                    "Ayrıntı bulunamadı",
+                                                                  alertText(e.details_obj),
                                                                 ],
                                                               }),
                                                             })

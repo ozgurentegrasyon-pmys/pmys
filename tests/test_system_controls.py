@@ -54,6 +54,22 @@ class SystemControls(TestCase):
         self.compose.write_text(self.installer.serialize_compose(generated))
         return self.compose.read_text()
 
+    def test_directory_listener_requires_explicit_lan_address(self):
+        def services():
+            return self.installer.compose_document(["policy"])["services"]
+
+        self.assertNotIn("ports", services()["ldap"])
+        address = self.settings.DATA / "ldap-listen-address"
+        address.write_text("10.23.45.67\n")
+        generated = services()
+        self.assertEqual(generated["ldap"]["ports"], ["10.23.45.67:636:636/tcp"])
+        self.assertEqual(generated["ldap"]["environment"]["PMYS_LDAP_TLS"], "1")
+        self.assertNotIn("PMYS_LDAP_TLS", generated["pmys-policy"]["environment"])
+        for invalid in ("0.0.0.0", "8.8.8.8", "10.23.45.67:389", "224.0.0.1"):
+            with self.subTest(address=invalid), self.assertRaises(ValueError):
+                address.write_text(invalid)
+                services()
+
     def test_bad_connection_values_leave_previous_settings(self):
         self.system.update(0, {"PMYS_SITE_NAME": "Deneme"}, "test")
         for key, value in (
@@ -113,9 +129,7 @@ class SystemControls(TestCase):
             {"url": "https://host.example/download#"},
         ):
             with self.subTest(values=values):
-                self.rejected(
-                    422, self.models.update, 0, {"upsert": original | values}, "test"
-                )
+                self.rejected(422, self.models.update, 0, {"upsert": original | values}, "test")
         self.assertEqual(self.models.current()["revision"], 0)
         source = "https://models.example.org/file?download=1"
         update = original | {"url": source, "sha256": original["sha256"].upper()}
@@ -166,17 +180,13 @@ class SystemControls(TestCase):
             "redis://redis:6379/4",
         )
         self.assertNotIn(password, json.dumps(result))
-        self.assertNotIn(
-            password, (self.compose.parent / "system-settings.sealed").read_text()
-        )
+        self.assertNotIn(password, (self.compose.parent / "system-settings.sealed").read_text())
         self.assertFalse(self.services.journal_path().exists())
 
     def test_failed_service_health_check_restores_configuration(self):
         original = self.manifest("policy")
         with (
-            patch.object(
-                self.services, "running_services", return_value={"pmys-policy"}
-            ),
+            patch.object(self.services, "running_services", return_value={"pmys-policy"}),
             patch.object(self.services, "run"),
             patch.object(
                 self.services,
@@ -184,9 +194,7 @@ class SystemControls(TestCase):
                 side_effect=[HTTPException(409, "test"), None],
             ) as wait,
         ):
-            self.rejected(
-                409, self.system.update, 0, {"LDAP_SYNC_INTERVAL": 111}, "test"
-            )
+            self.rejected(409, self.system.update, 0, {"LDAP_SYNC_INTERVAL": 111}, "test")
         self.assertEqual(wait.call_count, 2)
         self.assertEqual(self.compose.read_text(), original)
         self.assertEqual(self.store.current()["revision"], 0)
@@ -194,28 +202,20 @@ class SystemControls(TestCase):
         self.assertIsNone(self.store.read("settings-pending"))
 
     def test_installer_thread_failure_unlocks_settings(self):
-        with patch.object(
-            self.installer.threading.Thread, "start", side_effect=RuntimeError
-        ):
+        with patch.object(self.installer.threading.Thread, "start", side_effect=RuntimeError):
             self.rejected(503, self.installer.begin, ["policy"], False)
         with self.db.connection() as db:
             row = db.execute("SELECT status,finished FROM installations").fetchone()
         self.assertEqual(row["status"], "failed")
         self.assertIsNotNone(row["finished"])
-        self.assertEqual(
-            self.system.update(0, {"PMYS_SITE_NAME": "Yeni"}, "test")["revision"], 1
-        )
+        self.assertEqual(self.system.update(0, {"PMYS_SITE_NAME": "Yeni"}, "test")["revision"], 1)
 
     def start_job(self):
         with patch.object(self.installer.threading.Thread, "start"):
             job = self.installer.begin(["aeks"], False)["id"]
+        self.enterContext(patch.object(self.installer, "preflight", return_value={"ready": True}))
         self.enterContext(
-            patch.object(self.installer, "preflight", return_value={"ready": True})
-        )
-        self.enterContext(
-            patch.object(
-                self.installer.subprocess, "run", return_value=Mock(stdout="1")
-            )
+            patch.object(self.installer.subprocess, "run", return_value=Mock(stdout="1"))
         )
         return job
 
@@ -227,9 +227,7 @@ class SystemControls(TestCase):
         self.db.set_state("installed_modules", ["policy"])
         previous = self.manifest("policy")
         job = self.start_job()
-        with patch.object(
-            self.installer, "execute", side_effect=RuntimeError("test")
-        ) as run:
+        with patch.object(self.installer, "execute", side_effect=RuntimeError("test")) as run:
             self.installer.install(job, ["aeks"], True)
         self.assertEqual(run.call_args.args[1][-1], "pull")
         self.assertEqual(self.compose.read_text(), previous)
@@ -246,9 +244,7 @@ class SystemControls(TestCase):
                 "running_services",
                 return_value={"pmys-policy", "postgres"},
             ),
-            patch.object(
-                self.installer, "execute", side_effect=[None, RuntimeError("test")]
-            ),
+            patch.object(self.installer, "execute", side_effect=[None, RuntimeError("test")]),
             patch.object(self.services, "wait_for_services") as restore,
         ):
             self.installer.install(job, ["aeks"], False)

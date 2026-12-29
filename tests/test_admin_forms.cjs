@@ -7,7 +7,9 @@ const { runInNewContext } = require("node:vm");
 const pages = join(__dirname, "../main/web/out/_next/static/chunks/pages");
 
 function component(name, method, context = {}) {
-  const file = readdirSync(pages).find(value => value.startsWith(name + "-") && value.endsWith(".js"));
+  const file = readdirSync(pages).find(
+    (value) => value.startsWith(name + "-") && value.endsWith(".js"),
+  );
   const script = readFileSync(join(pages, file), "utf8");
   const start = script.indexOf("      function " + method + "(");
   const end = script.indexOf("\n      }", start);
@@ -20,19 +22,33 @@ test("Ayar araması ve geri/ileri geçişlerinde taslaktan vazgeçme onayı koru
   const location = new URL("https://pmys.test/settings/");
   const currentEntry = { index: 4 };
   const moves = [];
-  const history = { state: {}, go: delta => moves.push(delta) };
+  const history = { state: {}, go: (delta) => moves.push(delta) };
   let back;
-  const router = { beforePopState: value => { back = value; } };
+  const router = {
+    beforePopState: (value) => {
+      back = value;
+    },
+  };
   window.navigation = { currentEntry };
   window.confirm = () => false;
   const guard = component("_app", "protectHistory", {
-    window, location, history, document: new EventTarget(), URL, clearTimeout, setTimeout,
+    window,
+    location,
+    history,
+    document: new EventTarget(),
+    URL,
+    clearTimeout,
+    setTimeout,
     require: () => ({ default: router }),
   });
   const cleanup = guard("Kaydedilsin mi?");
-  const search = () => window.dispatchEvent(new CustomEvent("pmys-before-route", {
-    cancelable: true, detail: { url: "/tasks/" },
-  }));
+  const search = () =>
+    window.dispatchEvent(
+      new CustomEvent("pmys-before-route", {
+        cancelable: true,
+        detail: { url: "/tasks/" },
+      }),
+    );
   assert.equal(search(), false);
   for (const delta of [-1, 1]) {
     location.pathname = "/tasks/";

@@ -83,6 +83,11 @@
                         }),
                     ],
                   }),
+                  selected.key &&
+                    (0, r.jsx)(moduleUi.SectionNavigation, {
+                      id: "compliance",
+                      screen: selected,
+                    }),
                   !selected.key &&
                     (0, r.jsx)("div", {
                       className: "pm-page-actions",

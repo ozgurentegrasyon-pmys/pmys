@@ -65,11 +65,17 @@
         const router = useDirectoryRouter();
         const activeOnly = !integrated && router.query.durum === "etkin";
         const [failed, setFailed] = (0, n.useState)({});
-        function loadList(path,setRows) {
+        const pendingLists = n.useRef({});
+        function loadList(path, setRows) {
+          const request = Symbol();
+          pendingLists.current[path] = request;
           return recordsApi.aiList(path).then(rows => {
+            if (pendingLists.current[path] !== request) return;
             setRows(rows);
             setFailed(errors => ({...errors,[path]:false}));
-          }).catch(() => setFailed(errors => ({...errors,[path]:true})));
+          }).catch(() => {
+            if (pendingLists.current[path] === request) setFailed(errors => ({...errors,[path]:true}));
+          });
         }
 
         const [savingUser, setSavingUser] = n.useState(false);
@@ -98,7 +104,7 @@
           try {
             await updateUser(user.id, {is_active: !user.is_active});
           } catch (error) {
-            setStatusError(user.username + " · " + error.message);
+            setStatusError(error instanceof TypeError ? "Durum değiştirilemedi. Bağlantıyı kontrol edin." : user.username + " · " + error.message);
           } finally {
             setChangingStatus(null);
           }
@@ -145,32 +151,70 @@
             W(),
             loadList("/policy/policies/",E));
         }, []);
-        let $ = async () => {
-            try {
-              let e = await fetch("".concat(f.tE, "/user/users/"), {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(I),
-              });
-              if (e.ok) {
-                let s = await e.json();
-                (g((e) => (e ? [...e, s] : [s])),
-                  C(!1),
-                  J({
-                    username: "",
-                    email: "",
-                    first_name: "",
-                    last_name: "",
-                    group_ids: [],
-                  }));
-              } else {
-                let s = await e.json();
-                alert("Hata: " + (s.detail || "Kullanıcı oluşturulamadı."));
-              }
-            } catch (e) {
-              console.error("Kullanıcı oluşturma hatası:", e);
+        const deleting = n.useRef(new Set());
+        function closeForm() {
+          setEditError("");
+          C(false);
+          _(false);
+          A(false);
+          D(null);
+          K(null);
+          H(null);
+          J({username:"", email:"", first_name:"", last_name:"", group_ids:[]});
+          Y({name:"", description:"", organization:""});
+          q({name:"", description:""});
+        }
+        function refreshDirectory() {
+          F();
+          L();
+          W();
+        }
+        async function saveRecord(kind, fields, id) {
+          if (savingUser) return;
+          setSavingUser(true);
+          setEditError("");
+          try {
+            const response = await fetch(f.tE + "/user/" + kind + "/" + (id ? id + "/" : ""), {
+              method: id ? (kind === "groups" ? "PATCH" : "PUT") : "POST",
+              headers: {"Content-Type":"application/json"},
+              body: JSON.stringify(fields),
+            });
+            const data = await response.json().catch(() => null);
+            if (!response.ok || !data?.id || (id && data.id !== id)) {
+              const messages = Object.values(data || {}).flat().filter(value => typeof value === "string");
+              setEditError(messages.join(" ") || "Değişiklikler kaydedilemedi.");
+              return;
             }
-          },
+            closeForm();
+            refreshDirectory();
+          } catch {
+            setEditError("Değişiklikler kaydedilemedi. Bağlantıyı kontrol edin.");
+          } finally {
+            setSavingUser(false);
+          }
+        }
+        async function removeRecord(kind, id, question) {
+          const key = kind + "/" + id;
+          if (deleting.current.has(key) || !confirm(question)) return;
+          deleting.current.add(key);
+          setStatusError("");
+          try {
+            const response = await fetch(f.tE + "/user/" + key + "/", {method:"DELETE"});
+            if (!response.ok) {
+              const data = await response.json().catch(() => null);
+              setStatusError(typeof data?.detail === "string" ? data.detail : "Kayıt silinemedi.");
+              return;
+            }
+            const setRows = {users:g, groups:v, organizations:N}[kind];
+            setRows(rows => rows.filter(row => row.id !== id));
+            refreshDirectory();
+          } catch {
+            setStatusError("Kayıt silinemedi. Bağlantıyı kontrol edin.");
+          } finally {
+            deleting.current.delete(key);
+          }
+        }
+        let $ = () => saveRecord("users", I),
           Z = async () => {
             if (!T || savingUser) return;
             const edits = {};
@@ -191,165 +235,25 @@
               D(null);
               C(false);
             } catch (error) {
-              setEditError(error.message);
+              setEditError(error instanceof TypeError ? "Bağlantıyı kontrol edin ve tekrar deneyin." : error.message);
             } finally {
               setSavingUser(false);
             }
           },
-          Q = async () => {
-            try {
-              let e = await fetch("".concat(f.tE, "/user/groups/"), {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ ...V, organization: V.organization || null }),
-              });
-              if (e.ok) {
-                let s = await e.json();
-                (v((e) => (e ? [...e, s] : [s])),
-                  _(!1),
-                  Y({ name: "", description: "", organization: "" }));
-              } else {
-                let s = await e.json();
-                alert("Hata: " + (s.detail || "Grup oluşturulamadı."));
-              }
-            } catch (e) {
-              console.error("Grup oluşturma hatası:", e);
-            }
-          },
-          ee = async () => {
-            if (O)
-              try {
-                let e = await fetch(
-                  "".concat(f.tE, "/user/groups/").concat(O.id, "/"),
-                  {
-                    method: "PATCH",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                      name: O.name,
-                      description: O.description,
-                      organization: O.organization || null,
-                    }),
-                  },
-                );
-                if (e.ok) {
-                  let s = await e.json();
-                  (v(
-                    (e) =>
-                      (null == e
-                        ? void 0
-                        : e.map((e) => (e.id === s.id ? s : e))) || [s],
-                  ),
-                    K(null),
-                    _(!1),
-                    L(),
-                    W());
-                } else {
-                  let s = await e.json();
-                  alert("Hata: " + (s.detail || "Grup g\xfcncellenemedi."));
-                }
-              } catch (e) {
-                console.error("Grup g\xfcncelleme hatası:", e);
-              }
-          },
-          es = async () => {
-            try {
-              let e = await fetch("".concat(f.tE, "/user/organizations/"), {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(X),
-              });
-              if (e.ok) {
-                let s = await e.json();
-                (N((e) => (e ? [...e, s] : [s])),
-                  A(!1),
-                  q({ name: "", description: "" }));
-              } else {
-                let s = await e.json();
-                alert("Hata: " + (s.detail || "Kuruluş oluşturulamadı."));
-              }
-            } catch (e) {
-              console.error("Organizasyon oluşturma hatası:", e);
-            }
-          },
-          el = async () => {
-            if (G)
-              try {
-                let e = await fetch(
-                  "".concat(f.tE, "/user/organizations/").concat(G.id, "/"),
-                  {
-                    method: "PUT",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify(G),
-                  },
-                );
-                if (e.ok) {
-                  let s = await e.json();
-                  (N(
-                    (e) =>
-                      (null == e
-                        ? void 0
-                        : e.map((e) => (e.id === s.id ? s : e))) || [s],
-                  ),
-                    H(null),
-                    A(!1),
-                    F(),
-                    L(),
-                    W());
-                } else {
-                  let s = await e.json();
-                  alert("Hata: " + (s.detail || "Kuruluş güncellenemedi."));
-                }
-              } catch (e) {
-                console.error("Organizasyon g\xfcncelleme hatası:", e);
-              }
-          },
-          ea = async (e, s) => {
-            confirm(s + " adlı kullanıcı silinsin mi") &&
-              ((
-                await fetch("".concat(f.tE, "/user/users/").concat(e, "/"), {
-                  method: "DELETE",
-                })
-              ).ok
-                ? g(
-                    (s) =>
-                      (null == s ? void 0 : s.filter((s) => s.id !== e)) ||
-                      null,
-                  )
-                : alert("Silinemedi."));
-          },
-          en = async (e, s) => {
-            confirm(s + " adlı grup silinsin mi") &&
-              ((
-                await fetch("".concat(f.tE, "/user/groups/").concat(e, "/"), {
-                  method: "DELETE",
-                })
-              ).ok
-                ? v(
-                    (s) =>
-                      (null == s ? void 0 : s.filter((s) => s.id !== e)) ||
-                      null,
-                  )
-                : alert("Silinemedi."));
-          },
-          et = async (e, s) => {
-            confirm(s + " adlı kuruluş silinsin mi") &&
-              ((
-                await fetch(
-                  "".concat(f.tE, "/user/organizations/").concat(e, "/"),
-                  { method: "DELETE" },
-                )
-              ).ok
-                ? N(
-                    (s) =>
-                      (null == s ? void 0 : s.filter((s) => s.id !== e)) ||
-                      null,
-                  )
-                : alert("Silinemedi."));
-          };
+          Q = () => saveRecord("groups", {...V, organization:V.organization || null}),
+          ee = () => saveRecord("groups", {name:O.name, description:O.description, organization:O.organization || null}, O.id),
+          es = () => saveRecord("organizations", X),
+          el = () => saveRecord("organizations", {name:G.name, description:G.description}, G.id),
+          ea = (id, name) => removeRecord("users", id, name + " adlı oturum kaydı silinsin mi?"),
+          en = (id, name) => removeRecord("groups", id, name + " adlı grup silinsin mi?"),
+          et = (id, name) => removeRecord("organizations", id, name + " adlı kuruluş ve bağlı gruplar silinsin mi?");
         return (0, a.jsxs)(p.A, {
           children: [
             statusError && a.jsx("p", {role:"alert", className:"pcy-error", children:statusError}),
-            Object.values(failed).some(Boolean) && a.jsx("p",{role:"alert",className:"pcy-error",children:"Oturum kayıtlarının bir bölümü alınamadı. Sayfayı yenileyerek tekrar deneyin."}),
+            Object.values(failed).some(Boolean) && a.jsxs("div", {role:"alert", className:"pcy-error", children:[
+              "Oturum kayıtlarının bir bölümü alınamadı. ",
+              a.jsx("button", {type:"button", className:"pm-button", onClick:() => { F(); L(); W(); loadList("/policy/policies/",E); }, children:"Tekrar dene"}),
+            ]}),
             M &&
               (0, a.jsx)(FormDialog, {
                 label: "Kullanıcı bilgileri",
@@ -523,7 +427,7 @@
             S &&
               (0, a.jsx)(FormDialog, {
                 label: T ? "Kullanıcıyı düzenle" : "Yeni kullanıcı",
-                onDismiss: () => { if (!savingUser) { C(false); D(null); } },
+                onDismiss: () => { if (!savingUser) closeForm(); },
                 children: (0, a.jsxs)("div", {
                   className: "ai-dialog-body",
                   children: [
@@ -531,7 +435,7 @@
                       className: "text-xl font-semibold mb-4",
                       children: T ? "Kullanıcıyı düzenle" : "Yeni kullanıcı",
                     }),
-                    T && editError && a.jsx("p", {role:"alert", className:"pcy-error", children:editError}),
+                    editError && a.jsx("p", {role:"alert", className:"pcy-error", children:editError}),
                     (0, a.jsx)(i.r, {
                       className: "mb-2",
                       label: "Kullanıcı adı",
@@ -610,9 +514,7 @@
                           "data-tone": "neutral",
                           color: "default",
                           isDisabled: savingUser,
-                          onPress: () => {
-                            (C(!1), D(null));
-                          },
+                          onPress: closeForm,
                           children: "İptal",
                         }),
                         (0, a.jsx)(o.T, {
@@ -632,7 +534,7 @@
             z &&
               (0, a.jsx)(FormDialog, {
                 label: O ? "Grubu düzenle" : "Yeni grup",
-                onDismiss: () => (_(false), K(null)),
+                onDismiss: () => { if (!savingUser) closeForm(); },
                 children: (0, a.jsxs)("div", {
                   className: "ai-dialog-body",
                   children: [
@@ -640,6 +542,7 @@
                       className: "text-xl font-semibold mb-4",
                       children: O ? "Grubu düzenle" : "Yeni grup",
                     }),
+                    editError && a.jsx("p", {role:"alert", className:"pcy-error", children:editError}),
                     (0, a.jsx)(i.r, {
                       className: "mb-2",
                       label: "Grup adı",
@@ -685,15 +588,16 @@
                           className: "pm-button",
                           "data-tone": "neutral",
                           color: "default",
-                          onPress: () => {
-                            (_(!1), K(null));
-                          },
+                          isDisabled: savingUser,
+                          onPress: closeForm,
                           children: "İptal",
                         }),
                         (0, a.jsx)(o.T, {
                           className: "pm-button",
                           "data-tone": "primary",
                           color: "primary",
+                          isLoading: savingUser,
+                          isDisabled: savingUser,
                           onPress: O ? ee : Q,
                           children: O ? "G\xfcncelle" : "Kaydet",
                         }),
@@ -705,7 +609,7 @@
             P &&
               (0, a.jsx)(FormDialog, {
                 label: G ? "Kuruluşu düzenle" : "Yeni kuruluş",
-                onDismiss: () => (A(false), H(null)),
+                onDismiss: () => { if (!savingUser) closeForm(); },
                 children: (0, a.jsxs)("div", {
                   className: "ai-dialog-body",
                   children: [
@@ -713,6 +617,7 @@
                       className: "text-xl font-semibold mb-4",
                       children: G ? "Kuruluşu düzenle" : "Yeni kuruluş",
                     }),
+                    editError && a.jsx("p", {role:"alert", className:"pcy-error", children:editError}),
                     (0, a.jsx)(i.r, {
                       className: "mb-2",
                       label: "Kuruluş adı",
@@ -744,15 +649,16 @@
                           className: "pm-button",
                           "data-tone": "neutral",
                           color: "default",
-                          onPress: () => {
-                            (A(!1), H(null));
-                          },
+                          isDisabled: savingUser,
+                          onPress: closeForm,
                           children: "İptal",
                         }),
                         (0, a.jsx)(o.T, {
                           className: "pm-button",
                           "data-tone": "primary",
                           color: "primary",
+                          isLoading: savingUser,
+                          isDisabled: savingUser,
                           onPress: G ? el : es,
                           children: G ? "G\xfcncelle" : "Kaydet",
                         }),

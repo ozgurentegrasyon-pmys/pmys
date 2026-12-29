@@ -219,12 +219,23 @@
       }
 
       const Inventory = React.lazy(() =>
-        import("/ui/istemci-envanteri-bed80ae8df125015.js").then(({ createInventoryPage }) => ({
+        import("/ui/istemci-envanteri-010406e013d9c70d.js").then(({ createInventoryPage }) => ({
           default: createInventoryPage(React, Layout, ClientsPage, "policy", require(81011).Icon),
         })),
       );
       function Devices() {
         return h(React.Suspense, { fallback: h("p", { role: "status" }, "İstemciler yükleniyor…") }, h(Inventory));
+      }
+      const taskLabels = {
+        failed: "Uygulanamadı",
+        pending: "Gönderim bekliyor",
+        queued: "Ajan yanıtı bekleniyor",
+        completed: "Uygulama tamamlandı",
+        superseded: "Görev değişti",
+      };
+      function signature(row) {
+        return JSON.stringify([row.id, row.uuid, row.pmys_device_id,
+          (row.policies || []).map(item => Number(item.id)).sort((a, b) => a - b)]);
       }
       function ClientsPage({ records, reload, verify }) {
         const clients = { records, reload };
@@ -238,6 +249,8 @@
           [draft, setDraft] = React.useState(null);
         const [saving, setSaving] = React.useState(false),
           [outcome, setOutcome] = React.useState(null);
+        const snapshot = React.useRef(new Map());
+        const [retrying, setRetrying] = React.useState(null);
         const rows = clients.records || [],
           available = policies.records || [];
         const filtered = rows.filter(
@@ -247,12 +260,16 @@
             matches(query, [
               row.hostname,
               row.uuid,
+              row.pmys_device_id,
               row.ip_address,
               row.mac_address,
               ...(row.policies || []).map((p) => p.name),
             ]),
         );
         const chosen = rows.filter((row) => selected.has(String(row.id)));
+        const unavailable = item => item.agent_supported === false || !!item.assignment_warning ||
+          chosen.some(row => Array.isArray(row.supported_policy_types) &&
+            !row.supported_policy_types.includes(item.policy_type_name));
         const counts = new Map();
         const ownIds = row => (row.policies || []).map(policy => Number(policy.id));
         for (const row of chosen) {
@@ -276,13 +293,29 @@
           matches(policyQuery, [
             item.name,
             item.description,
+            item.policy_type_name,
             item.is_cis && "CIS",
           ]),
         );
         const checkedCount = filtered.filter((row) =>
           selected.has(String(row.id)),
         ).length;
+        const hidden = chosen.length - checkedCount;
+        const stale = selected.size !== chosen.length || chosen.some(row =>
+          snapshot.current.get(String(row.id)) !== signature(row));
+        const blocked = saving || retrying !== null || hidden > 0 || stale;
+        function reset() {
+          snapshot.current.clear();
+          setSelected(new Set());
+          setDraft(null);
+          setOutcome(null);
+        }
         function select(ids, active) {
+          for (const id of ids) {
+            const row = rows.find(item => item.id === id);
+            if (active && row) snapshot.current.set(String(id), signature(row));
+            else snapshot.current.delete(String(id));
+          }
           setSelected((old) => {
             const next = new Set(old);
             for (const id of ids) {
@@ -299,7 +332,7 @@
           setDraft(old => {
             const next = { ...old };
             const count = counts.get(id) || 0;
-            if (active && (item.agent_supported === false || item.assignment_warning)) {
+            if (active && unavailable(item)) {
               if (mixed(id)) next[id] = false;
               else delete next[id];
             } else if ((active && count === chosen.length) || (!active && !count)) {
@@ -312,14 +345,13 @@
           setOutcome(null);
         }
         async function save() {
-          if (saving || !changedTargets.length) return;
+          if (blocked || !changedTargets.length || policies.error) return;
           const failed = [];
           const reasons = new Set();
           setSaving(true);
           setOutcome(null);
           try {
             const current = await verify(changedTargets);
-            const signature = row => JSON.stringify((row.policies || []).map(item => Number(item.id)).sort((a,b) => a-b));
             if (current.some((row,index) => signature(row) !== signature(changedTargets[index]))) {
               throw new Error("Seçili istemcilerin atamaları değişti. Güncel listeyi kontrol edin.");
             }
@@ -333,11 +365,19 @@
           }
           for (const row of changedTargets) {
             try {
-              await request(
-                "/client/clients/" + encodeURIComponent(row.id) + "/",
-                "PATCH",
-                { policy_ids: wantedFor(row), expected_policy_ids: ownIds(row) },
-              );
+              const wanted = wantedFor(row);
+              const own = new Set(ownIds(row)), next = new Set(wanted);
+              const changes = available.filter(rule => own.has(rule.id) !== next.has(rule.id));
+              const payload = { policy_ids: wanted, expected_policy_ids: ownIds(row) };
+              if (changes.every(rule => rule.revision)) {
+                payload.expected_revisions = Object.fromEntries(changes.map(rule => [rule.id, rule.revision]));
+              }
+              const result = await request("/client/clients/" + encodeURIComponent(row.id) + "/", "PATCH", payload);
+              if (result?.id !== row.id || !Array.isArray(result.policies) ||
+                  signature(result) !== signature({ ...row, policies: wanted.map(id => ({ id })) })) {
+                throw new Error("Kaydedilen atamalar doğrulanamadı.");
+              }
+              snapshot.current.set(String(row.id), signature(result));
             } catch (problem) {
               failed.push(row);
               if (problem.message) reasons.add(problem.message);
@@ -354,6 +394,7 @@
                 ". " + Array.from(reasons).join(" "),
             });
             setSelected(new Set(failed.map((row) => String(row.id))));
+            policies.reload();
           } else {
             setDraft(null);
             setOutcome({
@@ -363,6 +404,27 @@
           }
           clients.reload();
           setSaving(false);
+        }
+        async function retry(row) {
+          if (saving || retrying !== null || changedTargets.length || !row.policy_task_id) return;
+          setRetrying(row.id);
+          setOutcome(null);
+          try {
+            const [current] = await verify([row]);
+            if (current.policy_status !== "failed" || current.policy_task_id !== row.policy_task_id ||
+                signature(current) !== signature(row)) {
+              throw new Error("Görev veya atamalar değişti. Güncel kaydı inceleyin.");
+            }
+            const result = await request("/client/clients/" + encodeURIComponent(row.id) + "/retry-policies/",
+              "POST", {task_id: row.policy_task_id});
+            if (!result?.task_id || result.task_id === row.policy_task_id) throw new Error("Görev doğrulanamadı.");
+            setOutcome({error:false, text:(row.hostname || row.uuid) + " için yeni görev oluşturuldu."});
+          } catch (error) {
+            setOutcome({error:true, text:error.message || "Görev oluşturulamadı."});
+          } finally {
+            clients.reload();
+            setRetrying(null);
+          }
         }
         function clientTable() {
           const headings = [
@@ -468,7 +530,18 @@
                     h(
                       "td",
                       { "data-label": "Durum" },
-                      h(Status, { active: row.is_active }),
+                      h("div", {className:"pcy-lines"},
+                        h(Status, {active:row.is_active}),
+                        Object.hasOwn(taskLabels, row.policy_status) && h("small", null, taskLabels[row.policy_status]),
+                        row.excluded_policy_ids?.length > 0 && h("small", {className:"pcy-error"},
+                          "Ajan desteği yok: " + row.excluded_policy_ids.map(id =>
+                            available.find(item => item.id === id)?.name || "#" + id).join(", ")),
+                        row.policy_status === "failed" && row.policy_task_id && h(Button, {
+                          label:retrying === row.id ? "Gönderiliyor…" : "Yeniden uygula",
+                          disabled:saving || retrying !== null || !!changedTargets.length,
+                          onClick:() => retry(row),
+                        }),
+                      ),
                     ),
                   );
                 }),
@@ -582,6 +655,12 @@
                         )
                       : "Atama yapmak için listeden en az bir istemci seçin.",
                   ),
+                  !saving && (stale || hidden > 0) && h("div", {className:"pcy-error",role:"alert"},
+                    stale ? "Seçilen istemci veya atamalar değişti. Listeyi yeniden kontrol edin."
+                      : hidden + " seçili istemci filtre dışında.",
+                    !stale && h(Button,{label:"Tümünü göster",onClick:()=>{setQuery("");setState("all");}}),
+                    h(Button,{label:"Seçimi temizle",onClick:reset}),
+                  ),
                   h(Search, {
                     label: "Politika ara",
                     value: policyQuery,
@@ -601,7 +680,7 @@
                     "fieldset",
                     {
                       className: "pcy-policy-options",
-                      disabled: !chosen.length || saving,
+                      disabled: !chosen.length || blocked,
                     },
                     h(
                       "legend",
@@ -615,7 +694,7 @@
                         h(CheckAll, {
                           checked: checked(item.id),
                           mixed: mixed(item.id),
-                          disabled: (item.agent_supported === false || !!item.assignment_warning) && !counts.has(item.id),
+                          disabled: unavailable(item) && !counts.has(item.id),
                           onChange: e => changePolicy(item, e.target.checked),
                         }),
                         h(
@@ -623,6 +702,9 @@
                           { className: "pcy-lines" },
                           h("strong", null, item.name),
                           item.assignment_warning && h("small", null, item.assignment_warning),
+                          !item.assignment_warning && unavailable(item) &&
+                            h("small", null, item.agent_supported === false ? "Ajan desteği yok." :
+                              "Seçili istemcilerin tümü bu politikayı desteklemiyor."),
                           mixed(item.id) && h("small", null, counts.get(item.id) + " / " + chosen.length + " istemcide atanmış"),
                           item.agent_supported === false && h("small", null, "Bu ajan sürümü desteklemiyor."),
                           item.description &&
@@ -663,7 +745,7 @@
                     label: saving ? "Kaydediliyor…" : "Atamaları kaydet",
                     disabled:
                       !changedTargets.length ||
-                      saving ||
+                      blocked ||
                       Boolean(policies.error),
                     onClick: save,
                   }),

@@ -1209,3 +1209,76 @@ body:has(.pm-finder[open]) { overflow:hidden; }
   .app-shell .record-pagination button:nth-last-child(3) { justify-self:start; }
   .app-shell .record-pagination button:last-child { justify-self:end; }
 }
+.app-shell .module-content .device-inventory > .pm-page-head {
+  margin-bottom: 0;
+}
+.device-inventory .inventory-tools input {
+  min-height: 40px;
+  font-size: .875rem;
+}
+.device-inventory .inventory-tools input::placeholder,
+.ai-log-page .ai-log-panel td[colspan].text-foreground-400 {
+  color: var(--pm-muted);
+  opacity: 1;
+}
+@media (max-width: 62rem) {
+  .pcy-laps .pcy-table-scroll table[role="grid"] td[data-field="Seç"] > label {
+    margin: 0;
+    padding: .5rem;
+  }
+  .pcy-laps .pcy-table-scroll table[role="grid"] tbody td[data-field="Seç"] {
+    top: .25rem;
+    inset-inline-end: .375rem;
+  }
+}
+@media (max-width: 720px) {
+  .pcy-directory .pcy-list-table tbody td.pcy-actions-cell:nth-child(5) {
+    grid-column: 2;
+    align-self: center;
+  }
+  .app-shell .device-inventory .inventory-table tbody tr {
+    padding-inline: 0;
+  }
+  .app-shell .device-inventory .inventory-table tbody td {
+    padding-inline: 0;
+    row-gap: 2px;
+    column-gap: 8px;
+  }
+}
+.pcy-laps [role="tabpanel"]:has(> .pcy-laps-body, > .pcy-laps-editor-grid) {
+  padding: 0;
+}
+.pcy-directory .pcy-search-box input,
+.pcy-laps .pcy-laps-filters input {
+  text-overflow: ellipsis;
+}
+@media (min-width: 62rem) {
+  .ai-analysis-panel .ai-analysis-actions {
+    flex-direction: row;
+  }
+}
+@media (max-width: 700px) {
+  .ai-analysis-types [role="tab"] {
+    height: auto;
+  }
+  .ai-analysis-types [data-slot="tabContent"] {
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+  }
+}
+@media (max-width: 360px) {
+  .pr-page .pr-filters button {
+    padding-inline: .4rem;
+    gap: .25rem;
+  }
+  .module-content .pm-record-views:has(+ .pr-rules) {
+    display: grid;
+    grid-template-columns: 1fr 1.15fr;
+  }
+  .module-content .pm-record-views:has(+ .pr-rules) .pm-button {
+    padding-inline: .5rem;
+    white-space: normal;
+    line-height: 1.25;
+    height: auto;
+  }
+}

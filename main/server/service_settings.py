@@ -234,7 +234,7 @@ def fields():
                 for v, label in (
                     ("groupOfNames", "groupOfNames"),
                     ("posixGroup", "posixGroup"),
-                    ("both", "Her ikisi"),
+                    ("both", "Her ikisi (dizin desteği gerekir)"),
                 )
             ]
         if item["key"] == "REDIS_PASSWORD":
@@ -292,9 +292,7 @@ def manifest_defaults(document):
     policy = environment("pmys-policy")
     for key in LDAP | {"LDAP_SYNC_INTERVAL", "LDAP_GROUP_SCHEMA", "LDAP_ORG_BASE_OU"}:
         if key in policy:
-            baseline[key] = (
-                int(policy[key]) if key == "LDAP_SYNC_INTERVAL" else policy[key]
-            )
+            baseline[key] = int(policy[key]) if key == "LDAP_SYNC_INTERVAL" else policy[key]
     for service, keys in (("pmys-ai", AI), ("ollama", OLLAMA)):
         env = environment(service)
         for key in keys & env.keys():
@@ -328,9 +326,7 @@ def manifest_defaults(document):
     if isinstance(command, str):
         command = shlex.split(command)
     for arg in command:
-        timeout = re.fullmatch(
-            r"idle_in_transaction_session_timeout=([0-9]+)(ms|s|min|h|d)?", arg
-        )
+        timeout = re.fullmatch(r"idle_in_transaction_session_timeout=([0-9]+)(ms|s|min|h|d)?", arg)
         if timeout:
             unit = {
                 None: 1,
@@ -381,9 +377,7 @@ def inherited_defaults():
             except FileNotFoundError:
                 break
             except (AttributeError, KeyError, OSError, ValueError, yaml.YAMLError):
-                raise HTTPException(
-                    503, "Mevcut hizmet yapılandırması okunamadı."
-                ) from None
+                raise HTTPException(503, "Mevcut hizmet yapılandırması okunamadı.") from None
         else:
             return {}, set()
     raise HTTPException(409, "Hizmet yapılandırması değişiyor. Yeniden deneyin.")
@@ -416,11 +410,7 @@ def validate(values, changed_keys):
             valid = type(val) is int and spec["min"] <= val <= spec["max"]
         elif spec["type"] == "boolean":
             valid = type(val) is bool
-        elif (
-            not isinstance(val, str)
-            or len(val) > 1024
-            or any(ord(ch) < 32 for ch in val)
-        ):
+        elif not isinstance(val, str) or len(val) > 1024 or any(ord(ch) < 32 for ch in val):
             valid = False
         elif key in ("POSTGRES_HOST", "REDIS_HOST"):
             valid = host_ok(val)
@@ -429,9 +419,7 @@ def validate(values, changed_keys):
         elif key in ("AI_HOST", "LDAP_SERVER"):
             try:
                 url = urlsplit(val)
-                schemes = (
-                    ("ldap", "ldaps") if key == "LDAP_SERVER" else ("http", "https")
-                )
+                schemes = ("ldap", "ldaps") if key == "LDAP_SERVER" else ("http", "https")
                 valid = (
                     url.scheme in schemes
                     and url.hostname
@@ -473,21 +461,13 @@ def validate(values, changed_keys):
         raise HTTPException(
             422, "Harici PostgreSQL sunucusu için ayrı bir bağlantı parolası girin."
         )
-    if (
-        changed & LDAP
-        and values["LDAP_SERVER"] != LOCAL_LDAP
-        and values["LDAP_PASSWORD"] == shared
-    ):
-        raise HTTPException(
-            422, "Harici dizin sunucusu için ayrı bir bağlantı parolası girin."
-        )
+    if changed & LDAP and values["LDAP_SERVER"] != LOCAL_LDAP and values["LDAP_PASSWORD"] == shared:
+        raise HTTPException(422, "Harici dizin sunucusu için ayrı bir bağlantı parolası girin.")
     if changed & LDAP and values["LDAP_SERVER"] == LOCAL_LDAP:
         base = values["LDAP_BASE_DN"]
         if (
             not re.fullmatch(r"dc=[a-zA-Z0-9-]+(?:,dc=[a-zA-Z0-9-]+)+", base)
-            or not re.fullmatch(
-                r"cn=[a-zA-Z0-9_-]+," + re.escape(base), values["LDAP_USER_DN"]
-            )
+            or not re.fullmatch(r"cn=[a-zA-Z0-9_-]+," + re.escape(base), values["LDAP_USER_DN"])
             or len(values["LDAP_PASSWORD"]) < 24
         ):
             raise HTTPException(
@@ -551,9 +531,7 @@ def update_document(document, values, changed):
         if module in MODULES and changed & (DB_COMMON | {db_key(module)}):
             actual = read_db_environment(env, module)
             selected = (
-                values
-                | actual
-                | {k: values[k] for k in changed & (DB_COMMON | {db_key(module)})}
+                values | actual | {k: values[k] for k in changed & (DB_COMMON | {db_key(module)})}
             )
             updated = db_env(selected, module)
             if name == "radius":
@@ -605,9 +583,7 @@ def update_document(document, values, changed):
             previous = env.get(key, "")
             arg = "-rabbit heartbeat " + str(values["RABBITMQ_HEARTBEAT"])
             if re.search(r"(?<!\S)-rabbit\s+heartbeat\s+[0-9]+(?!\S)", previous):
-                env[key] = re.sub(
-                    r"(?<!\S)-rabbit\s+heartbeat\s+[0-9]+(?!\S)", arg, previous
-                )
+                env[key] = re.sub(r"(?<!\S)-rabbit\s+heartbeat\s+[0-9]+(?!\S)", arg, previous)
             else:
                 env[key] = (previous + " " + arg).strip()
         if "RABBITMQ_PORT" in changed:
@@ -740,15 +716,11 @@ def check_targets(path, doc, new, changed, running=None, candidate=None):
             check_values = new
             if candidate is not None:
                 current_db = read_db_environment(services[name]["environment"], module)
-                next_db = read_db_environment(
-                    candidate["services"][name]["environment"], module
-                )
+                next_db = read_db_environment(candidate["services"][name]["environment"], module)
                 targets = ("POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_USER")
-                if any(
-                    current_db.get(k) != next_db.get(k) for k in targets
-                ) and current_db.get("POSTGRES_PASSWORD") == next_db.get(
+                if any(current_db.get(k) != next_db.get(k) for k in targets) and current_db.get(
                     "POSTGRES_PASSWORD"
-                ):
+                ) == next_db.get("POSTGRES_PASSWORD"):
                     raise HTTPException(
                         422,
                         "Yeni PostgreSQL hedefi için ayrı bir bağlantı parolası girin.",
@@ -772,13 +744,9 @@ def check_targets(path, doc, new, changed, running=None, candidate=None):
         if new["LDAP_SERVER"] == LOCAL_LDAP:
             managed = services.get("ldap")
             if not managed:
-                raise HTTPException(
-                    409, "Yerel LDAP hizmeti bu kurulumda mevcut değil."
-                )
+                raise HTTPException(409, "Yerel LDAP hizmeti bu kurulumda mevcut değil.")
             identity = managed["environment"]
-            if any(
-                new[key] != identity[key] for key in ("LDAP_BASE_DN", "LDAP_USER_DN")
-            ):
+            if any(new[key] != identity[key] for key in ("LDAP_BASE_DN", "LDAP_USER_DN")):
                 raise HTTPException(
                     409,
                     "Mevcut yerel dizinin kökü ve yönetici DN’si dizin verilerinin taşınmasını gerektirir.",
@@ -946,9 +914,7 @@ def apply(old, new, changed_keys):
         )
     atomic_write(
         journal_path(),
-        security.seal(
-            json.dumps({"previous": previous, "services": active_changes})
-        ).encode(),
+        security.seal(json.dumps({"previous": previous, "services": active_changes})).encode(),
     )
     try:
         atomic_write(path, rendered)

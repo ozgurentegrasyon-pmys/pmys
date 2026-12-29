@@ -42,7 +42,13 @@
                 (await e.json().catch(() => ({}))).detail ||
                   "LDAP verileri alınamadı.",
               );
-            return e.json();
+            const tree = await e.json();
+            if (!Array.isArray(tree?.organizations) || !tree.organizations.every(org =>
+              Array.isArray(org?.groups) && Array.isArray(org?.users) && org.groups.every(group =>
+                Array.isArray(group?.members) && Array.isArray(group?.memberUids)))) {
+              throw Error("Dizin kayıtları okunamadı. Yeniden deneyin.");
+            }
+            return tree;
           },
           async suggestIds(e, n) {
             let r = new URLSearchParams({ orgDn: e });
@@ -60,12 +66,16 @@
               ...(payload === undefined ? {} : {
                 headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload),
               }),
+            }).catch(() => {
+              throw new Error("Sunucuya ulaşılamadı. Bağlantınızı kontrol edin.");
             });
-            const data = await response.json().catch(() => ({}));
+            const data = await response.json().catch(() => null) || {};
             if (!response.ok) {
               const detail = typeof data.detail === "string" ? data.detail
-                : Object.values(data).flat().filter(value => typeof value === "string").join(" ");
-              throw new Error(detail || "Dizin değişikliği kaydedilemedi.");
+                : [...Object.values(data), ...Object.values(data.user || {})]
+                    .flat().filter(value => typeof value === "string").join(" ");
+              const secret = payload?.user?.userPassword || payload?.userPassword;
+              throw new Error(detail && !(secret && detail.includes(secret)) ? detail : "Dizin değişikliği kaydedilemedi.");
             }
             return data;
           },
@@ -202,6 +212,11 @@
           [M, H] = (0, i.useState)(new Set()),
           [J, K] = (0, i.useState)(null),
           writing = i.useRef(false),
+          password = i.useRef(null), repeat = i.useRef(null),
+          [savingUser, setSavingUser] = i.useState(false),
+          retryPassword = i.useRef(false),
+          [passwordVersion, resetPassword] = i.useReducer(value => value + 1, 0),
+          [notice, setNotice] = i.useState(""),
           [R, I] = (0, i.useState)(!1),
           [V, _] = (0, i.useState)(!1),
           [B, Z] = (0, i.useState)(!1),
@@ -220,7 +235,6 @@
             uid: "",
             givenName: "",
             sn: "",
-            userPassword: "",
             manualUidGid: !1,
             manualHome: !1,
           }),
@@ -241,8 +255,10 @@
             () =>
               f
                 ? (function (e, n) {
-                    let r = n.trim().toLocaleLowerCase("tr-TR"),
-                      s = (e) => !r || (e || "").toLocaleLowerCase("tr-TR").includes(r),
+                    const fold = text => String(text ?? "").toLocaleLowerCase("tr-TR").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replaceAll("ı", "i");
+                    const terms = fold(n).trim().split(/\s+/).filter(Boolean);
+                    const person = user => s([user.uid, user.givenName, user.sn, user.mail].join(" "));
+                    let s = text => terms.every(term => fold(text).includes(term)),
                       a = {
                         id: e.domain,
                         dn: e.domain,
@@ -270,7 +286,7 @@
                           },
                           t = s(a.name) || s(a.description);
                         for (let e of allUsers) {
-                          if (!a.members.includes(e.dn) && !a.memberUids?.includes(e.uid)) continue;
+                          if (!directoryMemberships(e, f).includes(a.dn)) continue;
                           let n = {
                             id: e.dn,
                             dn: e.dn,
@@ -283,17 +299,13 @@
                                     .concat(e.sn, ")")
                                 : ""),
                           };
-                          (t ||
-                            s(e.uid) ||
-                            s(e.givenName) ||
-                            s(e.sn) ||
-                            s(e.mail)) &&
+                          (t || person(e)) &&
                             i.children.push(n);
                         }
                         (t || i.children.length > 0) && (e.children.push(i), (r = !0));
                       }
                       for (let a of n.users.filter(
-                        (e) => !n.groups.some((n) => n.members.includes(e.dn) || n.memberUids?.includes(e.uid)),
+                        (e) => !n.groups.some((n) => directoryMemberships(e, f).includes(n.dn)),
                       )) {
                         let n = {
                           id: a.dn,
@@ -305,7 +317,7 @@
                               ? " (".concat(a.givenName, " ").concat(a.sn, ")")
                               : ""),
                         };
-                        (s(a.uid) || s(a.givenName) || s(a.sn) || s(a.mail)) &&
+                        person(a) &&
                           (e.children.push(n), (r = !0));
                       }
                       r && a.children.push(e);
@@ -325,6 +337,45 @@
           }).catch(() => {});
           return () => { current = false; };
         }, [B, es.organizationDn, es.groupDns, es.manualUidGid, es.dn, eo]);
+        i.useEffect(() => {
+          if (B || R || V || q) {
+            setNotice("");
+            return;
+          }
+          if (!notice) return;
+          const timer = setTimeout(() => setNotice(""), 6500);
+          return () => clearTimeout(timer);
+        }, [B, R, V, q, notice]);
+        function clearPassword() {
+          for (const field of [password, repeat]) if (field.current) field.current.value = "";
+          resetPassword();
+        }
+        function closeUser() {
+          if (writing.current) return;
+          clearPassword();
+          retryPassword.current = false;
+          G("");
+          Z(false);
+        }
+        function expected(dn) {
+          if (!dn) return {};
+          for (const org of f.organizations) {
+            const row = org.dn === dn ? org : org.groups.find(g => g.dn === dn) || org.users.find(u => u.dn === dn);
+            if (row) return {expected_revision: row.revision};
+          }
+          throw Error("Kayıt bulunamadı. Dizini yenileyin.");
+        }
+        const expandedBeforeSearch = i.useRef(null);
+        function searchTree(text) {
+          if (text.trim() && !U.trim() && f) {
+            expandedBeforeSearch.current = M;
+            H(new Set([f.domain, ...f.organizations.flatMap(org => [org.dn, ...org.groups.map(row => row.dn)])]));
+          } else if (!text.trim() && expandedBeforeSearch.current) {
+            H(expandedBeforeSearch.current);
+            expandedBeforeSearch.current = null;
+          }
+          L(text);
+        }
         async function saveDirectory(write, close, after) {
           if (writing.current) return;
           writing.current = true;
@@ -332,7 +383,15 @@
           try {
             const saved = await write();
             if (close) close(false);
-            const tree = await N.loadTree();
+            let tree;
+            try {
+              tree = await N.loadTree();
+            } catch {
+              y(null);
+              K(null);
+              G("Değişiklik kaydedildi. Güncel liste alınamadı. Dizini yenileyin.");
+              return;
+            }
             y(tree);
             if (after) after(saved, tree);
           } catch (error) {
@@ -356,6 +415,8 @@
             (z(!0), G(""));
             let e = await N.loadTree();
             (y(e), H(new Set([e.domain])));
+            L("");
+            expandedBeforeSearch.current = null;
           } catch (e) {
             (y(null),
               K(null),
@@ -396,22 +457,22 @@
           ek = () => {
             if (!Q.name.trim()) return alert("Kuruluş adını girin.");
             return saveDirectory(() => N.write("organizations/" + (Q.dn ? yDn(Q.dn) + "/" : ""),
-              Q.dn ? "PUT" : "POST", { name: Q.name, description: Q.description }), I,
+              Q.dn ? "PUT" : "POST", { ...expected(Q.dn), name: Q.name, description: Q.description }), I,
               saved => selectNode("organization", Q.dn, saved.dn));
           },
           ew = (org) => {
             if (confirm(org.name + " kuruluşu silinsin mi?")) return saveDirectory(
-              () => N.write("organizations/" + yDn(org.dn) + "/", "DELETE"), null, () => K({kind:"domain", dn:f.domain}));
+              () => N.write("organizations/" + yDn(org.dn) + "/", "DELETE", expected(org.dn)), null, () => K({kind:"domain", dn:f.domain}));
           },
           eD = () => {
             if (!en.name.trim() || !en.organizationDn) return alert("Grup adını girin ve bir kuruluş seçin.");
             return saveDirectory(() => N.write("groups/" + (en.dn ? yDn(en.dn) + "/" : ""),
-              en.dn ? "PUT" : "POST", {name: en.name, description: en.description, organizationDn: en.organizationDn}), _,
+              en.dn ? "PUT" : "POST", {...expected(en.dn), name: en.name, description: en.description, organizationDn: en.organizationDn}), _,
               saved => selectNode("group", en.dn, saved.dn, en.organizationDn));
           },
           ez = (group, orgDn) => {
             if (confirm(group.name + " grubu silinsin mi?")) return saveDirectory(
-              () => N.write("groups/" + yDn(group.dn) + "/", "DELETE"), null, () => K({kind:"organization", dn:orgDn}));
+              () => N.write("groups/" + yDn(group.dn) + "/", "DELETE", expected(group.dn)), null, () => K({kind:"organization", dn:orgDn}));
           },
           eS = (e) => {
             (ea({
@@ -423,7 +484,6 @@
               sn: "",
               mail: "",
               phone: "",
-              userPassword: "",
               uidNumber: void 0,
               gidNumber: void 0,
               homeDirectory: "",
@@ -434,13 +494,18 @@
               Z(!0));
           },
           eC = () => {
-            if (!es.uid || !es.givenName || !es.sn || !es.organizationDn)
-              return alert("Kullanıcı adı, ad ve soyad girin, ardından bir kuruluş seçin.");
-            if (eT) return alert("Kullanıcı numarası geçersiz veya kullanımda.");
-            if (invalidGid) return alert("Grup numarası 10000 ve 2147483647 arasında bir tam sayı olmalıdır.");
+            if (!es.uid?.trim() || !es.givenName?.trim() || !es.sn?.trim() || !es.organizationDn)
+              return G("Kullanıcı adı, ad ve soyad girin, ardından bir kuruluş seçin.");
+            if (eT) return G("Kullanıcı numarası geçersiz veya kullanımda.");
+            if (invalidGid) return G("Grup numarası 10000 ve 2147483647 arasında bir tam sayı olmalıdır.");
             const user = {uid: es.uid, givenName: es.givenName, sn: es.sn, mail: es.mail,
               phone: es.phone, isActive: es.isActive, homeDirectory: es.manualHome ? es.homeDirectory : eO};
-            if (es.userPassword) user.userPassword = es.userPassword;
+            const secret = password.current?.value || "";
+            if (!secret && retryPassword.current) return G("Parolayı yeniden girin.");
+            if (secret !== (repeat.current?.value || "")) return G("Parolalar eşleşmiyor.");
+            if (secret && (!secret.trim() || secret.includes("\0"))) return G("Geçerli bir parola girin.");
+            if (Array.from(secret).length > 1024) return G("Parola en fazla 1024 karakter olabilir.");
+            if (secret) user.userPassword = secret;
             if (es.manualUidGid) {
               if (es.uidNumber != null) user.uidNumber = Number(es.uidNumber);
               if (es.gidNumber != null) user.gidNumber = Number(es.gidNumber);
@@ -450,14 +515,28 @@
             const payload = es.dn ? {...user, ...membership} : {...membership, groupDn: primary?.key, user};
             if (es.dn) {
               const before = f.organizations.flatMap(org => org.users).find(row => row.dn === es.dn);
-              if (!before) return alert("Kullanıcı kaydı bulunamadı. Dizini yenileyin.");
+              if (!before) return G("Kullanıcı kaydı bulunamadı. Dizini yenileyin.");
               for (const [key,value] of Object.entries(user)) if (before[key] === value) delete payload[key];
               if (f.organizations.find(org => org.users.includes(before))?.dn === es.organizationDn) delete payload.organizationDn;
               const previous = directoryMemberships(before, f);
               if (previous.length === es.groupDns.length && es.groupDns.every(dn => previous.includes(dn))) delete payload.groupDns;
             }
-            return saveDirectory(() => N.write("users/" + (es.dn ? yDn(es.dn) + "/" : ""),
-              es.dn ? "PUT" : "POST", payload), Z, saved => selectNode("user", es.dn, saved.dn, es.organizationDn));
+            if (writing.current) return;
+            setSavingUser(true);
+            return saveDirectory(async () => {
+              retryPassword.current = Boolean(secret);
+              const saved = await N.write("users/" + (es.dn ? yDn(es.dn) + "/" : ""),
+                es.dn ? "PUT" : "POST", {...payload, ...expected(es.dn)}).finally(clearPassword);
+              if (!saved?.dn || (secret && saved.password_set !== true)) {
+                throw new Error("Kayıt doğrulanamadı. Dizini yenileyip kullanıcıyı kontrol edin.");
+              }
+              retryPassword.current = false;
+              return saved;
+            }, Z, saved => {
+              selectNode("user", es.dn, saved.dn, es.organizationDn);
+              setNotice(secret ? "Parola kaydedildi." : !es.dn
+                ? "Kullanıcı eklendi. LDAP ile oturum açabilmesi için parola belirleyin." : "");
+            }).finally(() => setSavingUser(false));
           },
           eP = (0, i.useMemo)(() => {
             if (!f || !es.organizationDn) return new Set();
@@ -475,7 +554,7 @@
         }, [eO, es.manualHome]);
         let eA = (user, orgDn) => {
             if (confirm(user.uid + " kullanıcısı silinsin mi?")) return saveDirectory(
-              () => N.write("users/" + yDn(user.dn) + "/", "DELETE"), null, () => K({kind:"organization", dn:orgDn}));
+              () => N.write("users/" + yDn(user.dn) + "/", "DELETE", expected(user.dn)), null, () => K({kind:"organization", dn:orgDn}));
           },
           eE = (e, n) => {
             var r;
@@ -489,7 +568,7 @@
           eG = () => {
             if (!ei.toGroupDn) return alert("Hedef grubu seçin.");
             return saveDirectory(() => N.write("users/" + yDn(ei.userDn) + "/move",
-              "POST", {toGroupDn: ei.toGroupDn}), W, () => {
+              "POST", {...expected(ei.userDn), toGroupDn: ei.toGroupDn}), W, () => {
                 const group = eo.find(row => row.key === ei.toGroupDn);
                 selectNode("group", null, ei.toGroupDn, group?.org);
               });
@@ -528,7 +607,7 @@
                   v(
                     n,
                     new Blob(
-                      ["string" == typeof r ? r : JSON.stringify(r, null, 2)],
+                      ["string" == typeof r ? r : JSON.stringify(r, (key, value) => key === "revision" ? undefined : value, 2)],
                       { type: "application/json" },
                     ),
                   ));
@@ -598,6 +677,8 @@
                     }),
                   ],
                 }),
+                notice && !C && !R && !V && !B && !q &&
+                  (0, s.jsx)("p", { className: "pcy-saved", role: "status", children: notice }),
                 C && !R && !V && !B && !q &&
                   (0, s.jsx)("div", {
                     className: "error-box",
@@ -631,7 +712,7 @@
                                   role: "status",
                                   children: b
                                     ? "Y\xfckleniyor..."
-                                    : C
+                                    : C && !f
                                       ? "Bağlantı yok"
                                       : f
                                         ? "Bağlı"
@@ -643,7 +724,7 @@
                               "aria-label": "Kuruluş, grup veya kullanıcı ara",
                               placeholder: "Dizinde ara",
                               value: U,
-                              onChange: (e) => L(e.target.value),
+                              onChange: (e) => searchTree(e.target.value),
                               className: "pcy-tree-search",
                               startContent: (0, s.jsx)(moduleUi.Icon, {
                                 name: "search",
@@ -845,7 +926,7 @@
                                 org: eb.org,
                                 group: eb.node,
                                 usersInGroup: f.organizations.flatMap(org => org.users).filter(user =>
-                                  eb.node.members.includes(user.dn) || eb.node.memberUids?.includes(user.uid)),
+                                  directoryMemberships(user, f).includes(eb.node.dn)),
 
                                 onEdit: () => {
                                   var e, n;
@@ -883,7 +964,6 @@
                                       sn: e.sn,
                                       mail: e.mail,
                                       phone: e.phone,
-                                      userPassword: "",
                                       uidNumber: e.uidNumber,
                                       gidNumber: e.gidNumber,
                                       homeDirectory: e.homeDirectory,
@@ -1011,7 +1091,7 @@
               (0, s.jsxs)(P, {
                 title: es.dn ? "Kullanıcıyı düzenle" : "Yeni kullanıcı",
                 error: C,
-                onClose: () => { G(""); Z(!1); },
+                onClose: closeUser,
                 children: [
                   (0, s.jsxs)("div", {
                     className: "grid grid-cols-1 md:grid-cols-2 gap-3",
@@ -1076,16 +1156,24 @@
                         onChange: (e) =>
                           ea((n) => ({ ...n, phone: e.target.value })),
                       }),
-                      (0, s.jsx)(t.r, {
-                        label: "Parola",
-                        type: "password",
-                        placeholder: es.dn
-                          ? "Parolayı değiştirmek istiyorsanız yeni parolayı girin"
-                          : "Yeni kullanıcı i\xe7in parola",
-                        value: es.userPassword || "",
-                        onChange: (e) =>
-                          ea((n) => ({ ...n, userPassword: e.target.value })),
-                      }),
+                      (0, s.jsxs)("div", {
+                        className: "md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-3",
+                        children: [
+                          (0, s.jsx)(t.r, {
+                            label: es.dn ? "Yeni parola" : "Parola", type: "password",
+                            ref: password, autoComplete: "new-password", isDisabled: savingUser,
+                          }),
+                          (0, s.jsx)(t.r, {
+                            label: "Parola tekrarı", type: "password",
+                            ref: repeat, autoComplete: "new-password", isDisabled: savingUser,
+                          }),
+                          (0, s.jsx)("small", {
+                            className: "md:col-span-2 text-xs text-gray-500",
+                            children: es.dn ? "Boş bırakırsanız mevcut parola korunur."
+                              : "LDAP ile oturum açmak için parola belirleyin.",
+                          }),
+                        ],
+                      }, passwordVersion),
                       (0, s.jsxs)("div", {
                         className:
                           "md:col-span-2 flex items-center justify-between mt-2",
@@ -1240,7 +1328,8 @@
                         className: "pm-button",
                         "data-tone": "neutral",
                         variant: "bordered",
-                        onPress: () => Z(!1),
+                        onPress: closeUser,
+                        isDisabled: savingUser,
                         children: "İptal",
                       }),
                       (0, s.jsx)(d.T, {
@@ -1248,7 +1337,9 @@
                         "data-tone": "primary",
                         color: "primary",
                         onPress: eC,
+                        isLoading: savingUser,
                         isDisabled:
+                          savingUser ||
                           !es.organizationDn ||
                           !es.uid ||
                           !es.givenName ||
@@ -1446,14 +1537,14 @@
         const host = i.useRef(null);
         const dismiss = i.useRef(onClose);
         dismiss.current = onClose;
-        i.useEffect(() => {
+        i.useLayoutEffect(() => {
           const previous = document.activeElement;
           const panel = host.current;
           const focusable = () => Array.from(panel.querySelectorAll('button:not([disabled]),input:not([disabled]),textarea:not([disabled]),select:not([disabled]),a[href],[tabindex="0"]')).filter(el => el.tabIndex >= 0 && !el.closest('[aria-hidden="true"],[inert]') && el.getClientRects().length);
           focusable()[0]?.focus({preventScroll:true});
           function handleKey(event) {
             const dialogs = document.querySelectorAll('[role="dialog"]');
-            if (dialogs[dialogs.length - 1] !== panel || event.defaultPrevented || document.querySelector('[role="listbox"]')) return;
+            if (dialogs[dialogs.length - 1] !== panel || event.defaultPrevented || Array.from(document.querySelectorAll('[role="listbox"]')).some(el => el.getClientRects().length)) return;
             if (event.key === "Escape") { event.preventDefault(); dismiss.current(); return; }
             if (event.key !== "Tab") return;
             const targets = focusable();
@@ -2116,16 +2207,6 @@
                             }),
                             " ",
                             i.phone || "-",
-                          ],
-                        }),
-                        (0, s.jsxs)("div", {
-                          children: [
-                            (0, s.jsx)("span", {
-                              className: "text-gray-500",
-                              children: "Parola:",
-                            }),
-                            " ",
-                            i.userPassword ? "*****" : "-",
                           ],
                         }),
                         (0, s.jsxs)("div", {

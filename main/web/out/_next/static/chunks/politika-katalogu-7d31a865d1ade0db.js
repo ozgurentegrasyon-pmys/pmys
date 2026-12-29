@@ -190,7 +190,7 @@
             setBusy(false);
           }
         }
-        return { busy, error, run };
+        return { busy, error, run, clear: () => setError("") };
       }
       module.exports = {
         R,
@@ -240,12 +240,23 @@
         ["all", "Tümü"],
         ["cis", "CIS"],
         ["other", "Diğer"],
+        ["assignable", "Atanabilir"],
+        ["blocked", "Atanamayan"],
       ];
       const sorted = (rows) =>
         [...rows].sort((a, b) =>
           a.name.localeCompare(b.name, "tr", { numeric: true }),
         );
-      const cat = (p, key) => key === "all" || !!p.is_cis === (key === "cis");
+      const assignmentIssue = (policy) =>
+        policy?.agent_supported === false
+          ? "Ajan bu politika türünü desteklemiyor."
+          : policy?.assignment_warning || "";
+      const canAdd = (policy) => !assignmentIssue(policy);
+      function cat(p, key) {
+        if (key === "assignable") return canAdd(p);
+        if (key === "blocked") return !canAdd(p);
+        return key === "all" || !!p.is_cis === (key === "cis");
+      }
       function Check({
         label,
         secondary,
@@ -377,7 +388,12 @@
         );
       }
 
-      function RuleForm({ model, types, onClose, updated }) {
+      const validId = value => Number.isSafeInteger(value) && value > 0;
+      function validRecord(row) {
+        return validId(row?.id) && typeof row.name === "string" && row.name.trim()
+          && row.parameters && typeof row.parameters === "object" && !Array.isArray(row.parameters);
+      }
+      function RuleForm({ model, types, policies, onClose, updated }) {
         const [form, F] = useState(() => ({
           name: model?.name || "",
           description: model?.description || "",
@@ -387,6 +403,8 @@
         const [raw, editRaw] = useState({});
         const { busy, error, run } = useWrite(),
           type = types.find((t) => String(t.id) === String(form.policy_type));
+        const warning = assignmentIssue(type) ||
+          (model && type?.id === model.policy_type ? assignmentIssue(model) : "");
         const params = Array.from(
           new Set([
             ...Object.keys(type?.parameters || {}),
@@ -408,6 +426,9 @@
           if (!type) return;
           run(async () => {
             if (!form.name.trim()) throw Error("Politika adını girin.");
+            if (policies.some(p => p.id !== model?.id && p.name === form.name.trim())) {
+              throw Error("Bu adla bir politika var. Farklı bir ad girin.");
+            }
             const parameters = Object.fromEntries(Object.entries(form.parameters).filter(([k]) => !sensitive(k)));
             for (const [key, input] of Object.entries(raw)) {
               try {
@@ -433,6 +454,10 @@
                 parameters,
               },
             );
+            if (!validRecord(data) || (model && model.id !== data.id) ||
+                data.policy_type !== type.id || data.name !== form.name.trim()) {
+              throw Error("Kayıt doğrulanamadı. Kataloğu yenileyip kontrol edin.");
+            }
             updated(data);
           });
         }
@@ -449,7 +474,7 @@
             h(
               "div",
               { className: "pr-scroll pr-fields" },
-              model?.assignment_warning && type?.id === model.policy_type && h("p", { role: "status" }, model.assignment_warning),
+              warning && h("p", { role: "status" }, warning),
               h(
                 "label",
                 null,
@@ -551,7 +576,18 @@
           const controller = new AbortController();
           setLoadError("");
           api("policy/targets/", { signal: controller.signal }).then((result) => {
-            if (!controller.signal.aborted) setDirectory(result);
+            if (controller.signal.aborted) return;
+            for (const scope in scopes) {
+              const group = result?.[scope];
+              if (!Array.isArray(group) || new Set(group.map(row => row?.id)).size !== group.length ||
+                  !group.every(row => validId(row?.id) && typeof titleOf(row) === "string" &&
+                    Array.isArray(row.policies) && row.policies.every(validId) &&
+                    (row.effective_policies === undefined ||
+                      (Array.isArray(row.effective_policies) && row.effective_policies.every(validId))))) {
+                throw Error("Atama hedefleri yüklenemedi.");
+              }
+            }
+            setDirectory(result);
           }).catch((failure) => {
             if (!controller.signal.aborted) setLoadError(failure.message);
           });
@@ -570,14 +606,13 @@
           for (const id of row.effective_policies || []) if (!direct.has(id)) inherited.add(id);
         }
         const existingCount = id => counts.get(id) || 0;
-        const canAdd = policy => policy.agent_supported !== false && !policy.assignment_warning;
         const editable = policy => canAdd(policy) || existingCount(policy.id) > 0;
         const checked = id => overrides[id] ?? (chosen.length > 0 && existingCount(id) === chosen.length);
         const mixed = id => overrides[id] == null && existingCount(id) > 0 && existingCount(id) < chosen.length;
         const added = policies.filter(p => overrides[p.id] === true && existingCount(p.id) < chosen.length && canAdd(p));
         const removed = policies.filter(p => overrides[p.id] === false && existingCount(p.id) > 0);
         const changed = added.length + removed.length;
-        const cis = policies.filter(p => p.is_cis && editable(p));
+        const cis = policies.filter(p => p.is_cis && canAdd(p));
         const rows = (directory?.[scope] || []).filter(row =>
           norm(titleOf(row) + " " + hintOf(scope, row)).includes(norm(targetSearch.trim())));
         const visible = policies.filter(p =>
@@ -601,9 +636,20 @@
         }
         function apply() {
           run(async () => {
-            await send("policy/targets/", "PATCH", {
+            const changes = [...added, ...removed];
+            const expected = key => Object.fromEntries(Object.entries(targets).map(([kind, ids]) => [
+              kind, Object.fromEntries(directory[kind].filter(row => ids.includes(row.id))
+                .map(row => [row.id, row[key]])),
+            ]));
+            const result = await send("policy/targets/", "PATCH", {
               targets, add: added.map(p => p.id), remove: removed.map(p => p.id),
+              expected_targets: expected("revision"),
+              expected_policies: expected("policies"),
+              expected_revisions: Object.fromEntries(changes.map(p => [p.id, p.revision])),
             });
+            if (!Number.isSafeInteger(result?.updated) || result.updated < 0 || result.updated > chosen.length) {
+              throw Error("Atama sonucu doğrulanamadı. Güncel listeyi kontrol edin.");
+            }
             done();
           });
         }
@@ -615,7 +661,8 @@
             directory && (review ? h("div", { className: "pr-review" }, h(Values, { rows: [
               ...Object.entries(scopes).filter(([key]) => targets[key].length).map(([key, label]) => [
                 label, directory[key].filter(row => targets[key].includes(row.id)).map(row =>
-                  key === "groups" && row.organization_name ? titleOf(row) + " (" + row.organization_name + ")" : titleOf(row)).join(", "),
+                  key === "users" && row.username !== titleOf(row) ? titleOf(row) + " (" + row.username + ")"
+                  : key === "groups" && row.organization_name ? titleOf(row) + " (" + row.organization_name + ")" : titleOf(row)).join(", "),
               ]),
               ...(added.length ? [["Eklenecek politikalar", names(added)]] : []),
               ...(removed.length ? [["Kaldırılacak politikalar", names(removed)]] : []),
@@ -639,7 +686,7 @@
                 }),
                 h("div", { className: "pr-picks" }, visible.map(p => h(Check, {
                   key: p.id, label: p.name,
-                  secondary: [p.assignment_warning || (!canAdd(p) ? "Bu ajan sürümü desteklemiyor." : p.is_cis ? "CIS" : "Diğer"),
+                  secondary: [assignmentIssue(p) || (p.is_cis ? "CIS" : "Diğer"),
                     inherited.has(p.id) && "Grup veya kuruluş üzerinden geçerli"].filter(Boolean).join(" · "),
                   disabled: !chosen.length || !editable(p), selected: checked(p.id), mixed: mixed(p.id),
                   onChange: on => changePolicies([p], !canAdd(p) && mixed(p.id) ? false : on),
@@ -659,14 +706,22 @@
             throw Error("Sonraki katalog sayfası yüklenemedi.");
           seen.add(search);
           const response = await api(path + search, { signal });
-          if (Array.isArray(response)) return items.concat(response);
+          if (Array.isArray(response)) {
+            items.push(...response);
+            break;
+          }
           if (!Array.isArray(response?.results))
             throw Error("Kayıt listesi yüklenemedi.");
           items.push(...response.results);
+          if (!response.next && response.count != null && response.count !== items.length)
+            throw Error("Katalog eksik yüklendi. Yeniden deneyin.");
           search = response.next
             ? new URL(response.next, location.origin).search
             : null;
         }
+        if (!items.every(row => validRecord(row) && (path !== root || validId(row.policy_type))) ||
+            new Set(items.map(row => row.id)).size !== items.length)
+          throw Error("Katalog kayıtları doğrulanamadı.");
         return items;
       }
       function Rules() {
@@ -723,7 +778,12 @@
         };
         const open = (mode, p) => {
           M("");
+          removal.clear();
           A({ mode, p });
+        };
+        const dismiss = () => {
+          A(null);
+          refresh(n => n + 1);
         };
         const finished = (v) => {
           const edit = active.mode === "edit";
@@ -857,6 +917,7 @@
                             null,
                             row.description || row.policy_type_name,
                           ),
+                          !canAdd(row) && h("small", { className: "pr-warning" }, assignmentIssue(row)),
                         ),
                         h(
                           "td",
@@ -923,16 +984,14 @@
             h(RuleForm, {
               model: p,
               types: data.types,
-              onClose: () => A(null),
+              policies: rules,
+              onClose: dismiss,
               updated: finished,
             }),
           active?.mode === "assign" &&
             h(Assignment, {
               policies: rules,
-              onClose: () => {
-                A(null);
-                refresh((n) => n + 1);
-              },
+              onClose: dismiss,
               done: () => {
                 A(null);
                 M("Politika atamaları kaydedildi.");
@@ -954,7 +1013,7 @@
                     ["Oluşturulma", date(p.created_at)],
                   ],
                 }),
-                p.assignment_warning && h("p", { role: "status" }, p.assignment_warning),
+                !canAdd(p) && h("p", { role: "status" }, assignmentIssue(p)),
                 h("h3", null, "Parametreler"),
                 Object.keys(p.parameters || {}).length
                   ? h(Values, { rows: Object.entries(p.parameters).map(([key, value]) =>
@@ -983,7 +1042,7 @@
               {
                 title: "Politikayı sil",
                 busy: removal.busy,
-                onClose: () => A(null),
+                onClose: dismiss,
               },
               h(
                 "p",
@@ -996,7 +1055,7 @@
                 { className: "pr-foot" },
                 h(Btn, {
                   label: "Vazgeç",
-                  onClick: () => A(null),
+                  onClick: dismiss,
                   disabled: removal.busy,
                 }),
                 h(Btn, {
@@ -1006,7 +1065,7 @@
                   disabled: removal.busy,
                   onClick: () =>
                     removal.run(async () => {
-                      await send(root + p.id + "/", "DELETE");
+                      await send(root + p.id + "/", "DELETE", { expected_revision: p.revision });
                       store((d) => ({
                         ...d,
                         rules: d.rules.filter((r) => r.id !== p.id),

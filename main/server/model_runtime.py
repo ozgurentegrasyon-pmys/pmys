@@ -59,13 +59,9 @@ def download_source(url):
     for _ in range(6):
         parts, host = source_url(url)
         try:
-            resolved = socket.getaddrinfo(
-                host, parts.port or 443, type=socket.SOCK_STREAM
-            )
+            resolved = socket.getaddrinfo(host, parts.port or 443, type=socket.SOCK_STREAM)
         except OSError:
-            raise HTTPException(
-                502, "Model dosyasının sunucu adresi çözümlenemedi."
-            ) from None
+            raise HTTPException(502, "Model dosyasının sunucu adresi çözümlenemedi.") from None
         if not resolved or any(
             not ipaddress.ip_address(item[4][0]).is_global
             or ipaddress.ip_address(item[4][0]).is_multicast
@@ -109,16 +105,13 @@ def download_source(url):
                 continue
             if (
                 response.status != 200
-                or response.getheader("Content-Encoding", "identity").lower()
-                != "identity"
+                or response.getheader("Content-Encoding", "identity").lower() != "identity"
             ):
                 raise HTTPException(502, "Model sunucusu dosyayı sunmadı.")
             yield response
             return
         except (OSError, http.client.HTTPException):
-            raise HTTPException(
-                502, "Model dosyası aktarılırken bağlantı kesildi."
-            ) from None
+            raise HTTPException(502, "Model dosyası aktarılırken bağlantı kesildi.") from None
         finally:
             connection.close()
     raise HTTPException(502, "Model indirme yönlendirme sınırı aşıldı.")
@@ -129,9 +122,7 @@ def artifact(spec):
     if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
         raise HTTPException(422, "Model dosyasının SHA-256 özeti geçersiz.")
     if type(size) is not int or not 4 < size <= MAX_BYTES:
-        raise HTTPException(
-            422, "GGUF dosya boyutu geçersiz veya indirme sınırını aşıyor."
-        )
+        raise HTTPException(422, "GGUF dosya boyutu geçersiz veya indirme sınırını aşıyor.")
     return digest, size
 
 
@@ -180,18 +171,14 @@ def prepare(spec, progress=None):
     digest, size = artifact(spec)
     root = settings.MODEL_ROOT
     target = root / (digest + ".gguf")
-    lock = os.open(
-        root / ("." + digest + ".lock"), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600
-    )
+    lock = os.open(root / ("." + digest + ".lock"), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     with os.fdopen(lock, "r+b") as guard:
         fcntl.flock(guard, fcntl.LOCK_EX)
         if verified_file(target, digest, size):
             return target
         candidates = [spec.get("filename", "")]
         builtin = json.loads((settings.ROOT / "models.json").read_text())
-        candidates.extend(
-            row["filename"] for row in builtin.values() if row["sha256"] == digest
-        )
+        candidates.extend(row["filename"] for row in builtin.values() if row["sha256"] == digest)
         for name in candidates:
             if not isinstance(name, str) or not re.fullmatch(
                 r"[A-Za-z0-9][A-Za-z0-9._-]{0,179}\.gguf", name, re.I
@@ -214,9 +201,7 @@ def prepare(spec, progress=None):
                 if length is not None and (
                     len(length) > 20 or not length.isdecimal() or int(length) != size
                 ):
-                    raise HTTPException(
-                        422, "Sunucudaki dosya boyutu katalogla eşleşmiyor."
-                    )
+                    raise HTTPException(422, "Sunucudaki dosya boyutu katalogla eşleşmiyor.")
                 descriptor = os.open(
                     partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600
                 )
@@ -226,9 +211,7 @@ def prepare(spec, progress=None):
                             raise HTTPException(422, "Dosya bir GGUF modeli değil.")
                         read += len(block)
                         if read > size:
-                            raise HTTPException(
-                                422, "Model dosyası kayıtlı boyutu aşıyor."
-                            )
+                            raise HTTPException(422, "Model dosyası kayıtlı boyutu aşıyor.")
                         now = time.monotonic()
                         if now - started > 4 * 3600:
                             raise HTTPException(504, "Model indirme süresi doldu.")
@@ -339,9 +322,7 @@ def stage_model(host, spec, path, progress):
         timeout=httpx.Timeout(60, connect=5),
     ) as client:
         try:
-            shown = request_json(
-                client, "/api/show", {"model": name}, 15, optional=True
-            )
+            shown = request_json(client, "/api/show", {"model": name}, 15, optional=True)
             if shown is not None and not digest_matches(shown, digest):
                 raise HTTPException(
                     409,
@@ -351,9 +332,7 @@ def stage_model(host, spec, path, progress):
                 blob = "/api/blobs/sha256:" + digest
                 check = client.head(blob)
                 if check.status_code == 404:
-                    progress(
-                        "upload", "Doğrulanmış dosya Ollama sunucusuna aktarılıyor."
-                    )
+                    progress("upload", "Doğrulanmış dosya Ollama sunucusuna aktarılıyor.")
                     if (
                         host.rstrip("/") == "http://ollama:11434"
                         and shutil.disk_usage(settings.MODEL_ROOT).free
@@ -372,9 +351,7 @@ def stage_model(host, spec, path, progress):
                             timeout=300,
                         ) as upload:
                             if upload.status_code not in (200, 201):
-                                raise HTTPException(
-                                    502, "Ollama model dosyasını kabul etmedi."
-                                )
+                                raise HTTPException(502, "Ollama model dosyasını kabul etmedi.")
                 elif check.status_code != 200:
                     raise HTTPException(502, "Ollama model dosyası denetlenemedi.")
                 progress("import", "GGUF dosyası Ollama model deposuna ekleniyor.")
@@ -392,9 +369,7 @@ def stage_model(host, spec, path, progress):
                     raise HTTPException(502, "Ollama modeli içe aktaramadı.")
                 shown = request_json(client, "/api/show", {"model": name}, 15)
                 if not digest_matches(shown, digest):
-                    raise HTTPException(
-                        502, "Ollama modelinin dosya özeti doğrulanamadı."
-                    )
+                    raise HTTPException(502, "Ollama modelinin dosya özeti doğrulanamadı.")
             progress(
                 "verify",
                 "Modelin yüklenmesi ve deneme isteğine yanıt vermesi bekleniyor.",
@@ -415,14 +390,10 @@ def stage_model(host, spec, path, progress):
                 },
                 360,
             )
-            if response.get("done") is not True or not isinstance(
-                response.get("message"), dict
-            ):
+            if response.get("done") is not True or not isinstance(response.get("message"), dict):
                 raise HTTPException(502, "Model deneme isteğini tamamlayamadı.")
         except httpx.HTTPError:
-            raise HTTPException(
-                502, "Ollama sunucusuyla model bağlantısı tamamlanamadı."
-            ) from None
+            raise HTTPException(502, "Ollama sunucusuyla model bağlantısı tamamlanamadı.") from None
     return {"model": name, "parameters": spec["parameters"]}
 
 
@@ -492,9 +463,7 @@ def restore(spec):
     elif identity == state["before_key"]:
         profile = state["before"]
     else:
-        raise HTTPException(
-            409, "Bekleyen model geçişi kayıtlı model seçimiyle eşleşmiyor."
-        )
+        raise HTTPException(409, "Bekleyen model geçişi kayıtlı model seçimiyle eşleşmiyor.")
     profile_io({"action": "write", "profile": profile})
     finish()
 

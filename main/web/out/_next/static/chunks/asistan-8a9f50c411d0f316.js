@@ -102,7 +102,7 @@
         if (!text.trim()) return null;
         const event = JSON.parse(text);
         if (event.type === "text" && typeof event.text === "string") {
-          if (event.text) {
+          if (event.text.trim() || (received && event.text)) {
             received = true;
             onText(event.text);
           }
@@ -140,6 +140,10 @@
       const request = React.useRef(null);
       const scroll = React.useRef(null);
       const opener = React.useRef(null);
+      const [tools, setTools] = React.useState(null);
+      React.useEffect(() => {
+        setTools(document.getElementById("pm-assistant-tools"));
+      }, []);
       React.useEffect(() => () => {
         const active = request.current;
         request.current = null;
@@ -151,6 +155,14 @@
       function close() {
         open(false);
         requestAnimationFrame(() => opener.current?.focus({preventScroll:true}));
+      }
+      function stop() {
+        const active = request.current;
+        if (!active) return;
+        request.current = null;
+        active.abort();
+        setMessages(old => [...old.slice(0, -1), {...old[old.length - 1], note:"Yanıt durduruldu."}]);
+        setBusy(false);
       }
       async function send() {
         const message = draft.trim();
@@ -186,26 +198,42 @@
         }
       }
       const last = messages[messages.length - 1];
-      return h("div", {
+      const trigger = h("button", {
+        type: "button",
+        ref: opener,
+        className: "pm-assistant-trigger",
+        "aria-label": opened ? "PMYS asistanını kapat" : "PMYS asistanını aç",
+        "aria-expanded": opened,
+        "aria-controls": opened ? "pm-assistant-chat" : undefined,
+        onClick: () => opened ? close() : open(true),
+      }, h(Icon, {name: "message-square", size: 17}), "Asistan");
+      const button = tools ? require(8477).createPortal(trigger, tools) : trigger;
+      if (!opened) return button;
+      return h(React.Fragment, null, button, h("div", {
+        id: "pm-assistant-chat",
+        role: "dialog",
+        "aria-label": "PMYS asistanı",
         className:"fixed bottom-6 right-6 z-50 flex flex-col items-end gap-2",
+        style: {right:"min(1.5rem, 4vw)", bottom:"min(1.5rem, 4dvh)"},
         onKeyDownCapture:event => {
           if (event.key === "Escape" && opened) {event.preventDefault(); event.stopPropagation(); close();}
         },
-      }, opened
-        ? h(Card, {className:"w-80 h-96 shadow-2xl border border-default-200"},
+      }, h(Card, {style:{maxWidth:"92vw",maxHeight:"92dvh"}, className:"w-80 h-96 shadow-2xl border border-default-200"},
             h(CardHeader, {className:"bg-primary text-white font-bold flex justify-between py-3"},
               h("span", null, "PMYS asistanı"),
+              busy && h("button", {type:"button", "aria-label":"Yanıtı durdur", onClick:stop,
+                className:"text-xs font-medium px-2 py-1 rounded-lg border border-white/50"}, "Durdur"),
               h("button", {"data-tone":"neutral", "aria-label":"Sohbeti kapat", autoFocus:true, className:"pm-button pm-button-icon text-white/80 hover:text-white", onClick:close}, h(Icon, {name:"x", size:18}))),
             h(CardBody, {className:"p-0 overflow-hidden flex flex-col h-full"},
               h(Scroll, {ref:scroll,className:"flex-1 p-3 space-y-3 overflow-y-auto bg-content1"},
                 messages.map(({role,text,note}, index) => (text || note) ? h("div", {key:index,className:"flex " + (role === "user" ? "justify-end" : "justify-start")},
-                  h("div",{className:"max-w-[85%] p-2 rounded-lg text-sm whitespace-pre-wrap " + (role === "user" ? "bg-primary text-white rounded-br-none" : "bg-default-100 text-default-800 rounded-bl-none")},
+                  h("div",{style:{overflowWrap:"anywhere"},className:"max-w-[85%] p-2 rounded-lg text-sm whitespace-pre-wrap " + (role === "user" ? "bg-primary text-white rounded-br-none" : "bg-default-100 text-default-800 rounded-bl-none")},
                     text, note && h("p",{role:"status",className:"text-xs"},note))) : null)),
               h(Status, {waiting:busy, streaming:busy && Boolean(last.text)}),
               h("form",{className:"p-2 border-t border-default-200 flex gap-2 bg-content2",onSubmit:event=>{event.preventDefault();send();}},
                 h(Input, {"aria-label":"Mesajınız",placeholder:"Sorunuzu yazın",size:"sm",value:draft,onChange:event=>setDraft(event.target.value)}),
                 h(Button, {type:"submit",className:"pm-button pm-button-icon","data-tone":"primary",isIconOnly:true,"aria-label":"Mesajı gönder",color:"primary",size:"sm",isDisabled:busy || !draft.trim()},h(Icon,{name:"send",size:16})))))
-        : h(Button,{ref:opener,"data-tone":"primary","aria-label":"PMYS asistanını aç",className:"pm-button pm-button-icon rounded-full shadow-lg h-14 w-14 min-w-0 p-0 flex items-center justify-center text-2xl",color:"primary",size:"lg",onPress:()=>open(true)},h(Icon,{name:"message-square",size:24})));
+      ));
     }
     function Layout({children, clientUuid}) {
       return h(React.Fragment,null,children,h(Assistant,{clientUuid,key:clientUuid || "general"}));

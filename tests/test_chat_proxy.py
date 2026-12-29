@@ -22,9 +22,7 @@ class ChatProxyTests(unittest.IsolatedAsyncioTestCase):
     async def test_oversized_input_is_rejected_before_contacting_service(self):
         with patch("server.chat_proxy.httpx.AsyncClient") as client:
             with self.assertRaises(HTTPException) as cm:
-                await stream_chat(
-                    self.incoming(b"x" * 65537), "http://module/chat", {}, 2
-                )
+                await stream_chat(self.incoming(b"x" * 65537), "http://module/chat", {}, 2)
         self.assertEqual(cm.exception.status_code, 413)
         client.assert_not_called()
 
@@ -60,9 +58,7 @@ class ChatProxyTests(unittest.IsolatedAsyncioTestCase):
             async def receive():
                 await asyncio.sleep(3)
 
-            await response(
-                {"type": "http", "asgi": {"spec_version": "2.4"}}, receive, send
-            )
+            await response({"type": "http", "asgi": {"spec_version": "2.4"}}, receive, send)
         self.assertEqual(received[0]["status"], 200)
         self.assertIn(b'"text":"ilk"', received[1]["body"])
         self.assertTrue(body.closed)

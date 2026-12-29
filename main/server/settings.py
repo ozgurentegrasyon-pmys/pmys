@@ -28,8 +28,11 @@ INTERNAL_TOKEN = os.environ.get("PMYS_INTERNAL_TOKEN", RUNTIME["internal_token"]
 SETUP_TOKEN = os.environ.get("PMYS_SETUP_TOKEN", "")
 IMAGE_NAMESPACE = os.environ.get("PMYS_IMAGE_NAMESPACE", "cserma")
 PULL_IMAGES = os.environ.get("PMYS_PULL_IMAGES", "true").strip().lower() in ("1", "true", "yes")
-OLLAMA_IMAGE = os.environ.get("PMYS_OLLAMA_IMAGE", "ollama/ollama@sha256:ebaef4f4c5d93660e1f25f8ad085a112f51ccfb0e8458073e71793959dba91c9")
-VERSION = os.environ.get("PMYS_VERSION", "0.1.8")
+OLLAMA_IMAGE = os.environ.get(
+    "PMYS_OLLAMA_IMAGE",
+    "ollama/ollama@sha256:ebaef4f4c5d93660e1f25f8ad085a112f51ccfb0e8458073e71793959dba91c9",
+)
+VERSION = os.environ.get("PMYS_VERSION", "0.1.9")
 PUBLIC_URL = os.environ.get("PMYS_PUBLIC_URL", "http://localhost:8080").rstrip("/")
 DATABASE = DATA / "pmys.sqlite3"
 WEB_ROOT = Path(os.environ.get("PMYS_WEB_ROOT", str(ROOT / "web" / "out")))
@@ -71,9 +74,11 @@ def default_module_url(module):
 
 def module_url(module):
     from .settings_store import option
+
     return option("PMYS_" + module.upper() + "_URL", default_module_url(module))
 
 
 def model_catalog():
     from .model_catalog import current
+
     return {entry["id"]: entry for entry in current()["models"]}

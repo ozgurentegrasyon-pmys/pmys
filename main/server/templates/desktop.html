@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Uzak masaüstü</title>
+  <link rel="stylesheet" href="/ui/desktop.css">
+</head>
+<body>
+  <main>
+    <section id="message">
+      <div id="symbol" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="27" height="27" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path id="icon" d="M5 3h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2M8 21h8m-4-4v4"/>
+        </svg>
+        <svg class="dial" viewBox="0 0 60 60" width="60" height="60"><circle id="ring" cx="30" cy="30" r="28" pathLength="30"/></svg>
+        <span id="count"></span>
+      </div>
+      <h1 id="heading">Bağlanılıyor</h1>
+      <p role="status" id="status">İstemcinin bağlantısı kontrol ediliyor.</p>
+      <button id="retry" type="button" hidden>Yeniden dene</button>
+      <button id="cancel" type="button">İsteği iptal et</button>
+    </section>
+    <div id="screen" hidden></div>
+  </main>
+  <script type="module" src="/ui/desktop.js"></script>
+</body>
+</html>

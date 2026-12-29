@@ -21,14 +21,8 @@
   const resources = {
     Client: ["İstemciler", "İstemci ayrıntıları"],
     "Client Log": ["İstemci günlükleri", "İstemci kaydı"],
-    "Client Policy Log": [
-      "İstemci politika günlükleri",
-      "Politika uygulama kaydı",
-    ],
-    "Client Policy Assignment Log": [
-      "İstemci atama günlükleri",
-      "İstemci atama kaydı",
-    ],
+    "Client Policy Log": ["İstemci politika günlükleri", "Politika uygulama kaydı"],
+    "Client Policy Assignment Log": ["İstemci atama günlükleri", "İstemci atama kaydı"],
     Script: ["Betikler", "Betik ayrıntıları"],
     Policy: ["Politikalar", "Politika ayrıntıları"],
     "Policy Type": ["Politika türleri", "Politika türü"],
@@ -121,16 +115,11 @@
       control.title = "Yanıt biçimini seç";
       control.setAttribute("aria-label", control.title);
     } else {
-      const method =
-        /^Make an? (GET|POST|PUT|PATCH|DELETE) request on the /.exec(
-          title,
-        )?.[1];
+      const method = /^Make an? (GET|POST|PUT|PATCH|DELETE) request on the /.exec(title)?.[1];
       if (method) control.title = method + " isteği gönder";
     }
   }
-  for (const node of document.querySelectorAll(
-    "h1,.breadcrumb a,.nav-tabs a",
-  )) {
+  for (const node of document.querySelectorAll("h1,.breadcrumb a,.nav-tabs a")) {
     const label = labels.get(node.textContent.trim());
     if (label) node.textContent = label;
   }
@@ -225,7 +214,8 @@
   }
   const confirm = document.querySelector("#deleteModal");
   if (confirm) {
-    window.jQuery?.(confirm)
+    window
+      .jQuery?.(confirm)
       .on("show.bs.modal", () => {
         confirm.removeAttribute("aria-hidden");
         confirm.setAttribute("aria-modal", "true");
@@ -255,8 +245,7 @@
   };
   for (const region of document.querySelectorAll("[aria-label]")) {
     const name = region.getAttribute("aria-label");
-    if (Object.hasOwn(landmarks, name))
-      region.setAttribute("aria-label", landmarks[name]);
+    if (Object.hasOwn(landmarks, name)) region.setAttribute("aria-label", landmarks[name]);
   }
   const heading = document.querySelector("h1");
   if (heading && document.title.endsWith("PMYS API"))

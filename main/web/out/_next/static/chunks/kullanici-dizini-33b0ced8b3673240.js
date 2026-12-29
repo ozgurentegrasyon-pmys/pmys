@@ -30,9 +30,11 @@
           options.headers["Content-Type"] = "application/json";
           options.body = JSON.stringify(payload);
         }
-        const response = await window.fetch(base + path, options);
+        const response = await window.fetch(base + path, options).catch(() => {
+          throw new Error("Sunucuya ulaşılamadı. Bağlantınızı kontrol edin.");
+        });
         if (!response.ok) {
-          const body = await response.json().catch(() => ({}));
+          const body = await response.json().catch(() => null) || {};
           const detail =
             typeof body.detail === "string"
               ? body.detail
@@ -40,9 +42,14 @@
                   .flat()
                   .filter((value) => typeof value === "string")
                   .join(" ");
-          throw new Error(detail || "İstek tamamlanamadı. Yeniden deneyin.");
+          const secret = payload?.userPassword;
+          const error = new Error(detail && !(secret && detail.includes(secret)) ? detail : "İstek tamamlanamadı. Yeniden deneyin.");
+          error.status = response.status;
+          throw error;
         }
-        return response.status === 204 ? null : response.json();
+        return response.status === 204 ? null : response.json().catch(() => {
+          throw new Error("Sunucudan geçerli bir yanıt alınamadı. Listeyi yenileyin.");
+        });
       }
       async function readList(path) {
         const collected = [],
@@ -350,6 +357,31 @@
               : { name: row?.name || "", description: row?.description || "" },
         );
         const original = React.useRef(values).current;
+        const changed = React.useRef(false);
+        const password = React.useRef(null), repeat = React.useRef(null);
+        const retryPassword = React.useRef(false);
+        function clearPassword() {
+          for (const field of [password, repeat]) if (field.current) field.current.value = "";
+        }
+        function passwordFields() {
+          const input = (label, ref) => h(FormField, { label },
+            h("input", {
+              type: "password", ref, autoComplete: "new-password",
+              disabled: busy, required: action === "password",
+            }));
+          return h(React.Fragment, null,
+            h("div", { className: "pcy-field-pair" },
+              input(editing ? "Yeni parola" : "Parola", password),
+              input("Parola tekrarı", repeat)),
+            action !== "password" && h("small", { className: "pcy-assignment-note" },
+              editing ? "Boş bırakırsanız mevcut parola korunur." : "LDAP ile oturum açmak için parola belirleyin."));
+        }
+        function dismiss() {
+          if (busy) return;
+          clearPassword();
+          if (changed.current) onSave();
+          onClose();
+        }
         React.useEffect(() => {
           const el = ref.current;
           el.showModal();
@@ -359,13 +391,15 @@
         }, []);
         const name = kind === "users" && row ? fullName(row) : row?.name;
         const title =
-          action === "details"
-            ? name
-            : action === "delete"
-              ? definition.singular + " silinsin mi?"
-              : editing
-                ? definition.edit
-                : definition.create;
+          action === "password"
+            ? name + " · Parola belirle"
+            : action === "details"
+              ? name
+              : action === "delete"
+                ? definition.singular + " silinsin mi?"
+                : editing
+                  ? definition.edit
+                  : definition.create;
         function set(key, value) {
           setValues((prev) => ({ ...prev, [key]: value }));
         }
@@ -383,6 +417,11 @@
         async function submit(event) {
           event.preventDefault();
           if (busy) return;
+          const secret = password.current?.value || "";
+          if (!secret && retryPassword.current) return setError("Parolayı yeniden girin.");
+          if (secret !== (repeat.current?.value || "")) return setError("Parolalar eşleşmiyor.");
+          if (secret && (!secret.trim() || secret.includes("\0"))) return setError("Geçerli bir parola girin.");
+          if (Array.from(secret).length > 1024) return setError("Parola en fazla 1024 karakter olabilir.");
           setBusy(true);
           setError("");
           try {
@@ -391,7 +430,7 @@
               kind +
               "/" +
               (row ? encodeURIComponent(row.id) + "/" : "");
-            const body = { ...values };
+            const body = action === "password" ? {} : { ...values };
             if ("organization" in body) body.organization = body.organization === "" ? null : Number(body.organization);
             if (editing) {
               for (const [key, value] of Object.entries(body)) {
@@ -401,11 +440,28 @@
                   : before === value) delete body[key];
               }
             }
-            if (action === "delete") await request(path, "DELETE");
-            else if (!editing || Object.keys(body).length) await request(path, editing ? "PATCH" : "POST", body);
-            onSave();
+            if (secret) body.userPassword = secret;
+            const stamp = { expected_revision: row?.revision };
+            if (action === "delete") await request(path, "DELETE", stamp);
+            else if (!editing || Object.keys(body).length) {
+              const saved = await request(path, editing ? "PATCH" : "POST", { ...body, ...stamp });
+              if (kind === "users" && !saved?.id) {
+                changed.current = true;
+                throw new Error("Kayıt doğrulanamadı. Listeyi yenileyip kullanıcıyı kontrol edin.");
+              }
+              if (secret && saved.password_set !== true) {
+                changed.current = true;
+                throw new Error("Parolanın kaydedildiği doğrulanamadı. Listeyi yenileyip kullanıcıyı kontrol edin.");
+              }
+            }
+            clearPassword();
+            onSave(secret ? "Parola kaydedildi." : kind === "users" && !editing
+              ? "Kullanıcı eklendi. LDAP ile oturum açabilmesi için parola belirleyin." : "");
             onClose();
           } catch (problem) {
+            clearPassword();
+            retryPassword.current = Boolean(secret);
+            if (problem.status === 409) changed.current = true;
             setError(problem.message);
           } finally {
             setBusy(false);
@@ -457,6 +513,7 @@
               }), nameOf(item))));
         }
         function form() {
+          if (action === "password") return passwordFields();
           if (action === "delete")
             return h(
               "p",
@@ -479,10 +536,11 @@
               h(
                 "div",
                 { className: "pcy-field-pair" },
-                field("first_name", "Ad", { maxLength: 30 }),
-                field("last_name", "Soyad", { maxLength: 30 }),
+                field("first_name", "Ad", { maxLength: 150 }),
+                field("last_name", "Soyad", { maxLength: 150 }),
               ),
               field("email", "E-posta", { type: "email", maxLength: 254 }),
+              passwordFields(),
               organizationField(),
               memberField("Gruplar", "group_ids", data.groups, groupLabel, "Henüz grup eklenmemiş."),
             );
@@ -515,7 +573,7 @@
             "aria-labelledby": "pcy-dialog-title",
             onCancel: (e) => {
               e.preventDefault();
-              if (!busy) onClose();
+              dismiss();
             },
           },
           h(
@@ -529,7 +587,7 @@
                 "aria-label": "Kapat",
                 className: "pcy-icon-button",
                 disabled: busy,
-                onClick: onClose,
+                onClick: dismiss,
               },
               icon("x"),
             ),
@@ -548,7 +606,7 @@
                   h(Button, {
                     label: "Vazgeç",
                     disabled: busy,
-                    onClick: onClose,
+                    onClick: dismiss,
                   }),
                   h(Button, {
                     label: busy
@@ -572,10 +630,17 @@
           [view, setView] = React.useState("all"),
           [dialog, setDialog] = React.useState(null);
         const [statusBusy, setStatusBusy] = React.useState(null),
-          [statusError, setStatusError] = React.useState("");
+          [statusError, setStatusError] = React.useState(""),
+          [notice, setNotice] = React.useState("");
+        React.useEffect(() => {
+          if (!notice) return;
+          const timer = setTimeout(() => setNotice(""), 6500);
+          return () => clearTimeout(timer);
+        }, [notice]);
         function open(kind, action, row = null) {
           if (statusBusy !== null) return;
           setStatusError("");
+          setNotice("");
           setDialog({ kind, action, row });
         }
         async function toggle(row) {
@@ -586,11 +651,12 @@
             await request(
               "/user/users/" + encodeURIComponent(row.id) + "/",
               "PATCH",
-              { is_active: !row.is_active },
+              { is_active: !row.is_active, expected_revision: row.revision },
             );
             reload();
           } catch (problem) {
             setStatusError(problem.message);
+            if (problem.status === 409) reload();
           } finally {
             setStatusBusy(null);
           }
@@ -694,6 +760,7 @@
                     { className: "pcy-row-actions" },
                     ...[
                       ["edit", "Düzenle", "pencil"],
+                      ...(kind === "users" ? [["password", "Parola belirle", "key-round"]] : []),
                       ["delete", "Sil", "trash-2"],
                     ].map(([action, verb, symbol]) =>
                       h(
@@ -772,6 +839,7 @@
                 ),
               ),
             ),
+            notice && !error && !statusError && h("p", { role: "status", className: "pcy-saved" }, notice),
             (error || statusError) &&
               h(
                 "div",
@@ -830,7 +898,10 @@
                 dialog,
                 data: records,
                 onClose: () => setDialog(null),
-                onSave: reload,
+                onSave: message => {
+                  setNotice(message || "");
+                  reload();
+                },
               }),
           ),
         );

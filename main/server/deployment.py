@@ -1,5 +1,6 @@
-import hashlib
 import base64
+import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -146,16 +147,12 @@ def compose_document(modules, values=None):
             "POSTGRES_PASSWORD": secret,
             "DATABASE_URL": f"postgresql://pmys:{secret}@postgres:5432/pmys_{module}",
             "SECRET_KEY": hashlib.sha256(f"{token}:{module}".encode()).hexdigest(),
-            "DJANGO_SECRET_KEY": hashlib.sha256(
-                f"{token}:{module}".encode()
-            ).hexdigest(),
+            "DJANGO_SECRET_KEY": hashlib.sha256(f"{token}:{module}".encode()).hexdigest(),
             "PMYS_CONTROL_URL": "http://pmys-main:8080",
             "PMYS_INTERNAL_TOKEN": token,
             "PMYS_MODULE_ID": module,
             "LAPS_FERNET_KEY": base64.urlsafe_b64encode(
-                hashlib.sha256(
-                    (settings.RUNTIME["internal_token"] + ":laps").encode()
-                ).digest()
+                hashlib.sha256((settings.RUNTIME["internal_token"] + ":laps").encode()).digest()
             ).decode(),
             "RABBITMQ_HOST": "rabbitmq",
             "RABBITMQ_PORT": "5672",
@@ -241,6 +238,18 @@ def compose_document(modules, values=None):
                 "retries": 12,
             },
         }
+        address_file = settings.DATA / "ldap-listen-address"
+        if address_file.is_file():
+            address = ipaddress.IPv4Address(address_file.read_text().strip())
+            if (
+                not address.is_private
+                or address.is_unspecified
+                or address.is_reserved
+                or address.is_link_local
+            ):
+                raise ValueError("LDAP için yerel ağdaki sunucu adresini girin.")
+            services["ldap"]["environment"] = {**ldap_env, "PMYS_LDAP_TLS": "1"}
+            services["ldap"]["ports"] = [f"{address}:636:636/tcp"]
     if "policy" in modules and not managed_ldap:
         existing = settings.DATA / "compose.yaml"
         if existing.is_file():
@@ -325,8 +334,7 @@ def hidden_values():
 
     configured = settings_store.current()["values"]
     passwords = [
-        configured.get(key, "")
-        for key in ("POSTGRES_PASSWORD", "LDAP_PASSWORD", "REDIS_PASSWORD")
+        configured.get(key, "") for key in ("POSTGRES_PASSWORD", "LDAP_PASSWORD", "REDIS_PASSWORD")
     ]
     return tuple(
         value
@@ -396,9 +404,7 @@ def execute(job_id, args, timeout=3600):
         if lines:
             update_job(job_id, None, "\n".join(lines))
         if process.returncode:
-            raise RuntimeError(
-                "Konteyner işlemi tamamlanamadı. Kurulum günlüğünü kontrol edin."
-            )
+            raise RuntimeError("Konteyner işlemi tamamlanamadı. Kurulum günlüğünü kontrol edin.")
 
 
 def install(job_id, modules, pull):
@@ -450,13 +456,10 @@ def install(job_id, modules, pull):
                 values["POSTGRES_HOST"] != "postgres"
                 or values["POSTGRES_PORT"] != 5432
                 or values["POSTGRES_USER"] != "pmys"
-                or values["POSTGRES_PASSWORD"]
-                != settings.RUNTIME["infrastructure_password"]
+                or values["POSTGRES_PASSWORD"] != settings.RUNTIME["infrastructure_password"]
                 or values[service_settings.db_key(module)] != "pmys_" + module
             ):
-                service_settings.check_database(
-                    compose_path, values, module, fresh=True
-                )
+                service_settings.check_database(compose_path, values, module, fresh=True)
                 continue
             db_name = f"pmys_{module}"
             query = f"SELECT 1 FROM pg_database WHERE datname='{db_name}'"
@@ -482,8 +485,7 @@ def install(job_id, modules, pull):
             if check.stdout.strip() != "1":
                 execute(
                     job_id,
-                    base
-                    + ["exec", "-T", "postgres", "createdb", "-U", "pmys", db_name],
+                    base + ["exec", "-T", "postgres", "createdb", "-U", "pmys", db_name],
                 )
         external = set()
         if values["LDAP_SERVER"] != service_settings.LOCAL_LDAP:
@@ -493,13 +495,9 @@ def install(job_id, modules, pull):
         if external:
             service_settings.check_targets(compose_path, document, values, external)
         update_job(job_id, "services", "Modüller başlatılıyor")
-        execute(
-            job_id, base + ["up", "-d", "--wait", "--wait-timeout", "240"], timeout=900
-        )
+        execute(job_id, base + ["up", "-d", "--wait", "--wait-timeout", "240"], timeout=900)
         if "ai" in merged:
-            model_runtime.install(
-                lambda stage, message: update_job(job_id, "model", message)
-            )
+            model_runtime.install(lambda stage, message: update_job(job_id, "model", message))
         with database.connection(True) as db:
             db.execute(
                 "INSERT INTO state(key,value) VALUES('installed_modules',?) "
@@ -539,9 +537,7 @@ def begin(modules, pull=True):
         recover()
         model_catalog.raise_if_running()
         with database.connection(True) as db:
-            if db.execute(
-                "SELECT id FROM installations WHERE status='running'"
-            ).fetchone():
+            if db.execute("SELECT id FROM installations WHERE status='running'").fetchone():
                 raise HTTPException(409, "Bir kurulum zaten devam ediyor")
             db.execute(
                 "INSERT INTO installations(id,modules,status,stage,created) VALUES (?,?,'running','preflight',?)",

@@ -45,38 +45,46 @@
         const string = value => typeof value === "string";
         const text = value => string(value) && value.trim().length > 0;
         const list = (rows, valid) => Array.isArray(rows) && rows.every(valid);
+        const score = (value, max = 100) => Number.isFinite(value) && value >= 0 && value <= max;
+        const count = value => Number.isSafeInteger(value) && value >= 0;
         const fields = (row, ...names) => names.every(name => string(row?.[name]));
         if (text(data?.error)) return { error: data.error };
         if (!data || typeof data !== "object" || data.message != null && !string(data.message)) return invalid;
         let valid = false;
         switch (key) {
           case "generate_self_report":
-            valid = Number.isFinite(data.overall_health_score) && text(data.visual_report_markdown) &&
+            valid = score(data.overall_health_score) && text(data.visual_report_markdown) &&
               fields(data, "report_title", "summary") &&
               list(data.decisions, row => fields(row, "priority", "issue", "decision"));
             break;
           case "optimize_policy":
-            valid = Number.isFinite(data.guvenlik_skoru) && list(data.zayifliklar, string) && list(data.oneriler, string);
+            valid = score(data.guvenlik_skoru, 10) && list(data.zayifliklar, string) && list(data.oneriler, string);
             break;
           case "prioritize_patches":
             valid = list(data.acil_yamalar, row => fields(row, "paket_adi", "neden_acil")) &&
               list(data.bekleyebilir_yamalar, row => fields(row, "paket_adi", "neden_bekleyebilir"));
             break;
           case "maintenance_planner":
-            valid = list(data.trends, row => text(row?.hour) && (row.load === null || Number.isFinite(row.load))) &&
+            valid = list(data.trends, row => text(row?.hour) && (row.load === null || score(row.load))) &&
+              data.trends.length <= 24 &&
               (data.suggestion == null || fields(data.suggestion, "best_window", "risk_level", "reasoning", "suggested_start_time"));
             break;
           case "analyze_behavior":
             valid = data.valid_sample_count === 0 ? text(data.message) :
-              data.valid_sample_count > 0 && string(data.username) && Number.isFinite(data.genel_verimlilik) &&
+              count(data.valid_sample_count) && data.valid_sample_count > 0 && text(data.username) && score(data.genel_verimlilik) &&
+              (data.available_users == null || list(data.available_users, text)) &&
+              (data.sample_days == null || count(data.sample_days) && data.sample_days <= data.valid_sample_count) &&
+              (data.last_sample_at == null || text(data.last_sample_at) && Number.isFinite(Date.parse(data.last_sample_at))) &&
               [data.mesai_saatleri, data.mola_saatleri, data.pasif_saatler].every(rows => list(rows, string));
             break;
           case "analyze_app_usage":
             valid = data.toplam_uygulama === 0 ? text(data.message) :
-              data.toplam_uygulama > 0 && Number.isFinite(data.bulunan_silinebilir_uygulama) &&
-              Number.isFinite(data.tasarruf_edilecek_alan_kb) && list(data.silinebilir_uygulamalar, row =>
+              count(data.toplam_uygulama) && data.toplam_uygulama > 0 && count(data.bulunan_silinebilir_uygulama) &&
+              data.bulunan_silinebilir_uygulama <= data.toplam_uygulama &&
+              data.bulunan_silinebilir_uygulama === data.silinebilir_uygulamalar?.length &&
+              Number.isFinite(data.tasarruf_edilecek_alan_kb) && data.tasarruf_edilecek_alan_kb >= 0 && list(data.silinebilir_uygulamalar, row =>
                 fields(row, "package_name", "risk_seviyesi") && Number.isFinite(row.total_size_kb) &&
-                Number.isFinite(row.silinebilir_olasiligi));
+                row.total_size_kb >= 0 && score(row.silinebilir_olasiligi));
             break;
         }
         return valid ? data : invalid;
@@ -112,6 +120,8 @@
         const groupStart = groupSize * patchGroup;
         const selectedPatches = patchItems.slice(groupStart, groupStart + groupSize);
         const groupKey = index => "prioritize_patches/" + index;
+        const [account, setAccount] = r.useState("");
+        const [accounts, setAccounts] = r.useState([]);
         const [results, setResults] = r.useState({});
         const [busy, setBusy] = r.useState("");
         const active = r.useRef(null);
@@ -200,6 +210,8 @@
           cancelRequest();
           setResults({});
           setClientUuid(uuid);
+          setAccount("");
+          setAccounts([]);
           setConfig(next?.config_content || "");
           setPatchGroup(0);
           setPatches(next?.pending_patches || "");
@@ -222,6 +234,13 @@
             : "Analiz tamamlanamadı. Bağlantıyı kontrol edip yeniden deneyin.";
         }
 
+        function profile(username) {
+          setAccount(username);
+          return analyze("analyze_behavior", {
+            client_uuid: clientUuid, ...(username ? { username } : {}),
+          });
+        }
+
         async function analyze(key, body = { client_uuid: clientUuid }, resultKey = key) {
           if (active.current) return;
           const controller = new AbortController();
@@ -233,7 +252,15 @@
               timeout: 430000, signal: controller.signal,
             });
             if (!controller.signal.aborted) {
-              setResults(current => ({ ...current, [resultKey]: analysisResult(key, response.data) }));
+              const result = analysisResult(key, response.data);
+              if (key === "analyze_behavior" && !result.error) {
+                const users = Array.isArray(result.available_users) ? result.available_users.filter(
+                  user => typeof user === "string" && user.trim(),
+                ) : [];
+                setAccounts(users);
+                setAccount(users.includes(result.username) ? result.username : "");
+              }
+              setResults(current => ({ ...current, [resultKey]: result }));
             }
           } catch (error) {
             if (!controller.signal.aborted) {
@@ -1163,13 +1190,42 @@
                                     isDisabled: Boolean(busy) || !clientUuid,
                                     size: "lg",
                                     variant: "shadow",
-                                    onPress: () => analyze("analyze_behavior"),
+                                    onPress: () => profile(account),
                                     children: "Kullanım profilini oluştur",
                                   }),
                                 ],
                               }),
                             }),
+                            (accounts.length > 1 || accounts.length === 1 && !account) &&
+                              l.jsxs("label", {
+                                className: "flex items-center gap-3 text-sm font-medium",
+                                children: [
+                                  "Hesap",
+                                  l.jsxs("select", {
+                                    "aria-label": "Kullanım profili hesabı",
+                                    className: "rounded-lg border border-default-200 bg-content1 px-3 py-2",
+                                    style: { maxWidth: "min(100%, 22rem)", minWidth: 0 },
+                                    disabled: Boolean(busy), value: account,
+                                    onChange: event => profile(event.target.value),
+                                    children: [
+                                      !account && l.jsx("option", { value: "", disabled: true, children: "Hesap seçin" }),
+                                      accounts.map(name => l.jsx("option", { value: name, children: name }, name)),
+                                    ],
+                                  }),
+                                ],
+                              }),
                             X?.message && !X.error && notice(X.message),
+                            X?.valid_sample_count > 0 && !X.error && l.jsx("p", {
+                              className: "text-sm text-default-500",
+                              children: [
+                                X.valid_sample_count + " ölçüm",
+                                X.sample_days && X.sample_days + " gün",
+                                X.last_sample_at && "Son ölçüm " + new Date(X.last_sample_at).toLocaleString("tr-TR", {
+                                  day: "2-digit", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit",
+                                  timeZone: "Europe/Istanbul",
+                                }),
+                              ].filter(Boolean).join(" · "),
+                            }),
                             X && !X.error && X.valid_sample_count > 0 &&
                               (0, l.jsxs)("div", {
                                 className:
@@ -1184,7 +1240,8 @@
                                         (0, l.jsx)("p", {
                                           className:
                                             "text-xs font-bold text-default-400 uppercase tracking-widest mb-2",
-                                          children: "Ortalama etkinlik · " + X.username,
+                                          style: { overflowWrap: "anywhere" },
+                                          children: (X.valid_sample_count === 1 ? "Son ölçüm · " : "Ortalama etkinlik · ") + X.username,
                                         }),
                                         (0, l.jsxs)("h4", {
                                           className:
@@ -1197,7 +1254,12 @@
                                       ],
                                     }),
                                   }),
-                                  (0, l.jsx)(n.Z, {
+                                  X.mesai_saatleri.length + X.mola_saatleri.length + X.pasif_saatler.length < 2
+                                    ? l.jsx("div", {
+                                        className: "pm-card md:col-span-2 flex items-center text-sm text-default-500 p-6",
+                                        children: "Kullanım saatlerini karşılaştırmak için farklı saatlerde alınmış ölçümler gerekiyor.",
+                                      })
+                                    : (0, l.jsx)(n.Z, {
                                     className: "pm-card md:col-span-2",
                                     children: (0, l.jsxs)(c.U, {
                                       className: "p-6 space-y-5",

@@ -43,7 +43,11 @@
           setNotice(null);
           try {
             const result = await a.FH("/api/tasks/" + encodeURIComponent(row.id) + "/cancel", { method: "POST" });
-            if (result?.id !== row.id || !["running", "cancelled", "succeeded", "failed"].includes(result.status)) {
+            if (
+              result?.id !== row.id ||
+              !["running", "cancelled", "succeeded", "failed"].includes(result.status) ||
+              result.cancelled !== ["running", "cancelled"].includes(result.status)
+            ) {
               throw Error("Görevin iptal durumu doğrulanamadı.");
             }
             if (current.current !== history.load) return;

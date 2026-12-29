@@ -15,7 +15,7 @@
     },
     6086: (e, a, s) => {
       "use strict";
-      const { ControlHeading } = s(81011);
+      const { ControlHeading, Icon } = s(81011);
       const { useRouter } = s(9099);
       (s.r(a), s.d(a, { default: () => m }));
       var l = s(7876),
@@ -53,7 +53,7 @@
         ]);
       var h = s(3395),
         o = s(2022);
-      const agentPackage = "pmys-agent_0.1.3-3_amd64.deb";
+      const agentPackage = "pmys-agent_0.1.3-20_amd64.deb";
       function downloadAgent(className) {
         return (0, l.jsxs)("a", {
           className,
@@ -81,7 +81,11 @@
           },
         };
       }
+      const VncDialog = i.lazy(() =>
+        import("/ui/vnc.js").then(({ createVncDialog }) => ({ default: createVncDialog(i) })),
+      );
       function m() {
+        const [remoteId, setRemoteId] = i.useState(null);
         let [e, a] = (0, i.useState)([]),
           [s, n] = (0, i.useState)([]),
           [m, u] = (0, i.useState)(""),
@@ -90,7 +94,7 @@
           [k, v] = (0, i.useState)("Kopyala"),
           [b, N] = (0, i.useState)("Anahtarı kopyala");
         const router = useRouter();
-        const status = new URLSearchParams(router.asPath.split("?")[1]?.split("#")[0] || "").get("durum");
+        const status = new URLSearchParams(router.asPath.match(/^[^?#]*\?([^#]*)/)?.[1]).get("durum");
         const connection = ["cevrimici", "cevrimdisi"].includes(status) ? status : "";
         function setConnection(value) {
           const query = { ...router.query };
@@ -123,6 +127,7 @@
               throw Error("İstemci listesi doğrulanamadı.");
             }
             a(devices.map(deviceRow));
+            setRemoteId(id => devices.some(device => device.id === id) ? id : null);
             n(modules.filter(item => item.installed));
             setListError("");
             setLoaded(true);
@@ -214,6 +219,7 @@
             document.removeEventListener("keydown", escape);
           };
         }, [x]);
+        const remote = remoteId && e.find(device => device.id === remoteId);
         const terms = searchable(m).trim().split(/\s+/).filter(Boolean);
         const visibleDevices = e.filter(device => {
           const value = searchable([device.name, device.inventory.hostname, device.inventory.ip_address].join(" "));
@@ -259,6 +265,12 @@
         }
         return (0, l.jsxs)(l.Fragment, {
           children: [
+            remote && l.jsx(i.Suspense, {
+              fallback: l.jsx("p", {role: "status", children: "VNC konsolu açılıyor…"}),
+              children: l.jsx(VncDialog, {
+                deviceId: remote.id, name: remote.name, onClose: () => setRemoteId(null),
+              }, remote.id),
+            }),
             (0, l.jsxs)(ControlHeading, {
               icon: "monitor",
               children: [
@@ -449,6 +461,7 @@
                                 role: "columnheader",
                                 children: "Son g\xf6r\xfclme",
                               }),
+                              l.jsx("th", { scope: "col", role: "columnheader", children: "Uzak masaüstü" }),
                             ],
                           }),
                         }),
@@ -528,6 +541,19 @@
                                     role: "cell",
                                     "data-label": "Son g\xf6r\xfclme",
                                     children: (0, o.HJ)(e.last_seen),
+                                  }),
+                                  l.jsx("td", {
+                                    role: "cell",
+                                    "data-label": "Uzak masaüstü",
+                                    children: l.jsxs("button", {
+                                      type: "button",
+                                      className: "button secondary",
+                                      title: e.online ? e.name + " için uzak masaüstü bağlantısı" : "İstemci çevrimdışı",
+                                      "aria-haspopup": "dialog",
+                                      disabled: !e.online || Boolean(listError),
+                                      onClick: () => setRemoteId(e.id),
+                                      children: [l.jsx(Icon, {name: "monitor", size: 16, "aria-hidden": true}), "VNC"],
+                                    }),
                                   }),
                                 ],
                               },

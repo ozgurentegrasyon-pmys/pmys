@@ -67,7 +67,7 @@ def fields():
             "url",
             "",
             optional=True,
-            help="HTTPS adresi girin. Ağ geçidi, /session/{istemci kimliği} yolunda oturum ve erişim denetimi yapmalıdır.",
+            help="Yerleşik ekran paylaşımı için boş bırakın. Harici ağ geçidi kullanıyorsanız HTTPS adresini girin.",
         ),
         field(
             "network",
@@ -443,6 +443,7 @@ def update(revision, changes, actor):
 
     with settings_store.edit_lock():
         from .model_catalog import raise_if_running
+
         raise_if_running()
         recover()
         old = settings_store.current()

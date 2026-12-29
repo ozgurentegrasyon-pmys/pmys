@@ -37,9 +37,7 @@ class ModelFilesTest(TestCase):
 
     @contextmanager
     def source(self, content):
-        with patch.object(
-            self.runtime, "download_source", return_value=Transfer(content)
-        ):
+        with patch.object(self.runtime, "download_source", return_value=Transfer(content)):
             yield
 
     def test_verified_cache_survives_metadata_and_url_changes(self):
@@ -81,14 +79,24 @@ class ModelFilesTest(TestCase):
 
         params = {field["key"]: field["default"] for field in parameter_schema("ai")}
         spec = {
-            **self.spec, "id": "preload", "module": "ai", "title": "Model",
-            "ollama_name": "preload", "parameters": params,
+            **self.spec,
+            "id": "preload",
+            "module": "ai",
+            "title": "Model",
+            "ollama_name": "preload",
+            "parameters": params,
         }
         self.assertEqual(validate_model(spec)["parameters"]["keep_alive"], "-1")
         with patch.object(
-            self.runtime, "request_json",
-            side_effect=[{"modelfile": "FROM sha256-" + spec["sha256"]}, {"done": True, "message": {}}],
+            self.runtime,
+            "request_json",
+            side_effect=[
+                {"modelfile": "FROM sha256-" + spec["sha256"]},
+                {"done": True, "message": {}},
+            ],
         ) as send:
-            profile = self.runtime.stage_model("http://ollama:11434", spec, self.root, lambda *args: None)
+            profile = self.runtime.stage_model(
+                "http://ollama:11434", spec, self.root, lambda *args: None
+            )
         self.assertEqual(send.call_args.args[2]["keep_alive"], -1)
         self.assertEqual(profile["parameters"]["keep_alive"], "-1")

@@ -485,7 +485,7 @@
       function useHistoryPage(url, interval = 0) {
         const router = require(9099).useRouter();
         const applied = React.useMemo(() => {
-          const options = new URLSearchParams(router.asPath.split("?")[1]?.split("#")[0] || "");
+          const options = new URLSearchParams(router.asPath.match(/^[^?#]*\?([^#]*)/)?.[1]);
           const values = {};
           const choices = url === "/api/tasks"
             ? { status: recordStates, module: Object.keys(modules).map(id => [id]) }
@@ -781,37 +781,48 @@
             return;
           }
           setState("ready");
+          const root = doc.documentElement;
+          const host = frame.parentElement;
+          root.dataset.pmPage = screen.key;
           let animation = 0;
+          function set(element, name, value) {
+            const pixels = value + "px";
+            if (element.style.getPropertyValue(name) !== pixels)
+              element.style.setProperty(name, pixels);
+          }
+          function restore() {
+            delete frame.dataset.pmDialog;
+            delete root.dataset.pmDialog;
+            host.style.removeProperty("height");
+            for (const variable of ["--page-x", "--page-y", "--page-width"])
+              root.style.removeProperty(variable);
+          }
+          function measure() {
+            if (!frame.isConnected || frame.contentDocument !== doc) return;
+            const dialog = doc.body.classList.contains("modal-open") ||
+              doc.querySelector("dialog[open], .modal.show, .offcanvas.show, [role='dialog'][aria-modal='true']");
+            if (dialog) {
+              const rect = host.getBoundingClientRect();
+              if (!frame.hasAttribute("data-pm-dialog")) {
+                set(host, "height", rect.height);
+                frame.dataset.pmDialog = "";
+                root.dataset.pmDialog = "";
+              }
+              set(root, "--page-x", rect.left);
+              set(root, "--page-y", rect.top);
+              set(root, "--page-width", rect.width);
+              return;
+            }
+            if (frame.hasAttribute("data-pm-dialog")) restore();
+            let height = doc.body.getBoundingClientRect().height;
+            for (const menu of doc.querySelectorAll(".dropdown-menu.show")) {
+              height = Math.max(height, menu.getBoundingClientRect().bottom + root.scrollTop + 6);
+            }
+            set(frame, "--pm-frame-height", Math.max(1, Math.ceil(height)));
+          }
           function fit() {
             cancelAnimationFrame(animation);
-            animation = requestAnimationFrame(() => {
-              const dialog = doc.querySelector(
-                "dialog[open], .modal.show, .offcanvas.show, [role='dialog'][aria-modal='true']",
-              );
-              let height = Math.ceil(doc.body.getBoundingClientRect().height);
-              for (const menu of doc.querySelectorAll(".dropdown-menu.show")) {
-                height = Math.max(
-                  height,
-                  Math.ceil(
-                    menu.getBoundingClientRect().bottom +
-                      doc.documentElement.scrollTop +
-                      8,
-                  ),
-                );
-              }
-              if (dialog)
-                height = Math.max(
-                  height,
-                  Math.min(window.innerHeight * 0.8, 1000),
-                );
-              height = Math.max(
-                150,
-                Math.min(height + 2, Math.max(window.innerHeight * 2, 1400)),
-              );
-              const value = Math.ceil(height) + "px";
-              if (frame.style.getPropertyValue("--pm-frame-height") !== value)
-                frame.style.setProperty("--pm-frame-height", value);
-            });
+            animation = requestAnimationFrame(measure);
           }
           function follow(event) {
             if (
@@ -863,12 +874,42 @@
             subtree: true,
             attributes: true,
             attributeFilter: ["open", "aria-modal", "class"],
+            childList: true,
           });
+          function dismissMenus() {
+            for (const button of doc.querySelectorAll('[data-bs-toggle="dropdown"][aria-expanded="true"]')) {
+              doc.defaultView?.bootstrap?.Dropdown?.getInstance(button)?.hide();
+            }
+          }
+          function revealMenu() {
+            fit();
+            requestAnimationFrame(() => {
+              if (!frame.isConnected || frame.hasAttribute("data-pm-dialog")) return;
+              const menu = doc.querySelector(".dropdown-menu.show");
+              if (!menu) return;
+              const rect = menu.getBoundingClientRect();
+              const y = frame.getBoundingClientRect().top;
+              const bar = document.querySelector(".app-header")?.getBoundingClientRect().bottom || 0;
+              const start = Math.max(0, bar) + 8;
+              const end = window.innerHeight - 12;
+              const top = y + rect.top - start;
+              const bottom = y + rect.bottom - end;
+              const distance = top < 0 ? top : Math.min(top, bottom);
+              if (top < 0 || bottom > 0) window.scrollBy({top: distance, behavior: "instant"});
+            });
+          }
           doc.addEventListener("click", follow);
+          doc.addEventListener("shown.bs.dropdown", revealMenu);
+          document.addEventListener("pointerdown", dismissMenus, true);
+          document.addEventListener("focusin", dismissMenus);
           window.addEventListener("resize", fit);
-          fit();
+          measure();
           cleanup.current = () => {
             cancelAnimationFrame(animation);
+            restore();
+            doc.removeEventListener("shown.bs.dropdown", revealMenu);
+            document.removeEventListener("pointerdown", dismissMenus, true);
+            document.removeEventListener("focusin", dismissMenus);
             stopTables();
             sizeObserver.disconnect();
             overlayObserver.disconnect();
@@ -885,8 +926,7 @@
         };
         return h(
           "section",
-          { className: "pm-card pm-frame-panel", "aria-label": screen.label },
-          h(SectionNavigation, { id, screen }),
+          { className: "pm-frame-panel", "aria-label": screen.label },
           messages[state] && h("div", { className: "pm-frame-notice", role: "alert" },
             h(Icon, { name: "circle-alert", size: 20 }),
             h("p", null, messages[state]),
@@ -911,63 +951,13 @@
             label: screen.label,
             screens: [screen],
           }));
-        const strip = React.useRef(null);
-        const [edges, setEdges] = React.useState({ left: false, right: false });
-
-        function showLink(list, link) {
-          if (!link || list.scrollWidth <= list.clientWidth + 1) return;
-          const bounds = list.getBoundingClientRect();
-          const active = link.getBoundingClientRect();
-          if (active.left < bounds.left + 2)
-            list.scrollLeft += active.left - bounds.left - 4;
-          else if (active.right > bounds.right - 2)
-            list.scrollLeft += active.right - bounds.right + 4;
-        }
-
-        React.useEffect(() => {
-          const list = strip.current;
-          if (!list) return;
-          let disposed = false;
-
-          function measure() {
-            const left = list.scrollLeft > 1;
-            const right =
-              list.scrollWidth - list.clientWidth - list.scrollLeft > 1;
-            setEdges((previous) =>
-              previous.left === left && previous.right === right
-                ? previous
-                : { left, right },
-            );
-          }
-
-          function revealCurrent() {
-            if (disposed) return;
-            const link = list.querySelector("[aria-current]");
-            showLink(list, link);
-            measure();
-          }
-
-          const observer = new ResizeObserver(revealCurrent);
-          observer.observe(list);
-          list.addEventListener("scroll", measure, { passive: true });
-          revealCurrent();
-          document.fonts?.ready.then(revealCurrent);
-          return () => {
-            disposed = true;
-            observer.disconnect();
-            list.removeEventListener("scroll", measure);
-          };
-        }, [id, current.key]);
-
-        function followFocus(event) {
-          const list = event.currentTarget,
-            link = event.target.closest("a");
-          if (!link) return;
-          showLink(list, link);
-          requestAnimationFrame(() => {
-            if (document.activeElement === link) showLink(list, link);
-          });
-        }
+        const compactLabels = {
+          "": "Genel",
+          "ai-center": "Analiz",
+          "ai-generator": "Betikler",
+          ldap: "Dizin",
+          laps: "Parolalar",
+        };
 
         function moveFocus(event) {
           if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
@@ -997,32 +987,6 @@
           links[next].focus();
         }
 
-        function scrollButton(direction, label) {
-          const left = direction === "left";
-          return h(
-            "button",
-            {
-              type: "button",
-              className: "pm-nav-scroll",
-              "aria-label": label,
-              title: label,
-              "aria-controls": "pm-module-tabs",
-              disabled: !edges[direction],
-              onClick: () => {
-                const list = strip.current;
-                if (list)
-                  list.scrollBy({
-                    left: (left ? -1 : 1) * list.clientWidth * 0.8,
-                  });
-              },
-            },
-            h(Icon, {
-              name: left ? "chevron-left" : "chevron-right",
-              size: 17,
-            }),
-          );
-        }
-
         return h(
           "div",
           { className: "pm-nav-bar" },
@@ -1038,26 +1002,17 @@
               h(Icon, { name: definition.icon, size: 18 }),
               definition.title,
             ),
-            h(
-              "div",
-              {
-                className: "pm-nav-arrows",
-                hidden: !edges.left && !edges.right,
-              },
-              scrollButton("left", "Sekmeleri sola kaydır"),
-              scrollButton("right", "Sekmeleri sağa kaydır"),
-            ),
+            id === "ai" && h("div", { id: "pm-assistant-tools" }),
             h(
               "div",
               {
                 id: "pm-module-tabs",
                 className: "pm-nav-tabs",
-                ref: strip,
-                onFocus: followFocus,
                 onKeyDown: moveFocus,
               },
               sections.map((section) => {
                 const first = section.screens[0];
+                const compact = compactLabels[first.key];
                 const active =
                   current === first
                     ? "page"
@@ -1071,8 +1026,12 @@
                     href: screenUrl(id, first),
                     className: "pm-nav-link",
                     "aria-current": active,
+                    "aria-label": compact ? section.label : undefined,
                   },
-                  section.label,
+                  compact
+                    ? h("span", { className: "pm-nav-full" }, section.label)
+                    : section.label,
+                  compact && h("span", { className: "pm-nav-compact", "aria-hidden": true }, compact),
                 );
               }),
             ),

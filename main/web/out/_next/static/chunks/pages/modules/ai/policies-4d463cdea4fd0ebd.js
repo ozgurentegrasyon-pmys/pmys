@@ -306,14 +306,29 @@
       function Page() {
         return s.jsx(l(931180).DirectoryView, {kind:"policies", Shared:l(2272).default, Local:v});
       }
+      function ruleLabel(key) {
+        switch (key) {
+          case "auto_lock_screen": return "Otomatik ekran kilidi";
+          case "password_expiration_interval": return "Parola geçerlilik süresi";
+          case "time": return "Kilitleme süresi (dakika)";
+          case "warning_before": return "Önceden uyarı (gün)";
+          case "max_days": return "Parola geçerlilik süresi (gün)";
+          default: return key;
+        }
+      }
       async function writeSession(path, data) {
         const response = await fetch("/api/modules/ai/user/users/" + path + "/", {
           method:"POST", credentials:"same-origin",
           headers:{"Content-Type":"application/json",Accept:"application/json"},
           body:JSON.stringify(data),
+        }).catch(() => {
+          throw new Error("Bağlantıyı kontrol edin ve tekrar deneyin.");
         });
-        const body = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : "İşlem kaydedilemedi.");
+        const body = await response.json().catch(() => null);
+        if (!response.ok || !body || (path === "session-target" && !body.username)) {
+          const messages = Object.values(body || {}).flat().filter(value => typeof value === "string");
+          throw new Error(messages.join(" ") || "İşlem kaydedilemedi.");
+        }
         return body;
       }
       function SessionTarget({onSave}) {
@@ -347,11 +362,17 @@
       }
       function v({integrated = false}) {
         const [failed, setFailed] = (0, t.useState)({});
-        function loadList(path,setRows) {
+        const pendingLists = t.useRef({});
+        function loadList(path, setRows) {
+          const request = Symbol();
+          pendingLists.current[path] = request;
           return recordsApi.aiList(path).then(rows => {
+            if (pendingLists.current[path] !== request) return;
             setRows(rows);
             setFailed(errors => ({...errors,[path]:false}));
-          }).catch(() => setFailed(errors => ({...errors,[path]:true})));
+          }).catch(() => {
+            if (pendingLists.current[path] === request) setFailed(errors => ({...errors,[path]:true}));
+          });
         }
 
         var e;
@@ -387,64 +408,51 @@
               loadList("/policy/policy_types/",N),
               I());
           }, []));
-        let $ = async () => {
-            try {
-              let e = await fetch("".concat(j.tE, "/policy/policies/"), {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(K),
-              });
-              if (e.ok) {
-                let a = await e.json();
-                (l((e) => (e ? [...e, a] : [a])),
-                  O(!1),
-                  R({
-                    name: "",
-                    description: "",
-                    parameters: {},
-                    policy_type: "",
-                  }),
-                  I());
-              } else {
-                let a = await e.json();
-                alert("Hata: " + (a.detail || "Politika oluşturulamadı."));
-              }
-            } catch (e) {
-              console.error("Politika oluşturma hatası:", e);
+        const [ruleError, setRuleError] = t.useState("");
+        const [savingRule, setSavingRule] = t.useState(false);
+        const deletingRules = t.useRef(new Set());
+        function closeRule() {
+          O(false);
+          B(null);
+          R({name:"", description:"", parameters:{}, policy_type:""});
+          w(null);
+          setRuleError("");
+        }
+        async function saveRule() {
+          if (savingRule) return;
+          const rule = U || K;
+          if (!rule.name.trim() || !rule.policy_type) {
+            setRuleError("Politika adını girin ve türünü seçin.");
+            return;
+          }
+          setSavingRule(true);
+          setRuleError("");
+          try {
+            const response = await fetch(j.tE + "/policy/policies/" + (U ? U.id + "/" : ""), {
+              method: U ? "PUT" : "POST",
+              headers: {"Content-Type":"application/json"},
+              body: JSON.stringify({
+                name: rule.name.trim(), description: rule.description,
+                parameters: rule.parameters, policy_type: rule.policy_type,
+              }),
+            });
+            const data = await response.json().catch(() => null);
+            if (!response.ok || !data?.id || (U && data.id !== U.id)) {
+              const messages = Object.values(data || {}).flat().filter(value => typeof value === "string");
+              setRuleError(messages.join(" ") || "Politika kaydedilemedi.");
+              return;
             }
-          },
-          q = async () => {
-            if (U)
-              try {
-                let e = await fetch(
-                  "".concat(j.tE, "/policy/policies/").concat(U.id, "/"),
-                  {
-                    method: "PUT",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify(U),
-                  },
-                );
-                if (e.ok) {
-                  let a = await e.json();
-                  (l(
-                    (e) =>
-                      (null == e
-                        ? void 0
-                        : e.map((e) => (e.id === a.id ? a : e))) || [a],
-                  ),
-                    B(null),
-                    O(!1),
-                    V(),
-                    I());
-                } else {
-                  let a = await e.json();
-                  alert("Hata: " + (a.detail || "Politika g\xfcncellenemedi."));
-                }
-              } catch (e) {
-                console.error("Politika g\xfcncelleme hatası:", e);
-              }
-          },
-          F = async () => {
+            l(rows => U ? rows.map(row => row.id === data.id ? data : row) : [...(rows || []), data]);
+            closeRule();
+            V();
+            I();
+          } catch {
+            setRuleError("Politika kaydedilemedi. Bağlantıyı kontrol edin.");
+          } finally {
+            setSavingRule(false);
+          }
+        }
+        let F = async () => {
             if (assigning || !selected.length) return;
             const payload = {user_ids:selected.map(user => user.id), policy_ids:[]};
             const mixed = [];
@@ -467,20 +475,29 @@
               setAssigning(false);
             }
           },
-          J = async (e, a) => {
-            confirm(a + " adlı politika silinsin mi") &&
-              ((
-                await fetch(
-                  "".concat(j.tE, "/policy/policies/").concat(e, "/"),
-                  { method: "DELETE" },
-                )
-              ).ok
-                ? l(
-                    (a) =>
-                      (null == a ? void 0 : a.filter((a) => a.id !== e)) ||
-                      null,
-                  )
-                : alert("Silinemedi."));
+          J = async (id, name) => {
+            if (deletingRules.current.has(id) || !confirm(name + " adlı politika silinsin mi?")) return;
+            deletingRules.current.add(id);
+            try {
+              const response = await fetch(j.tE + "/policy/policies/" + id + "/", {method:"DELETE"});
+              if (!response.ok) {
+                const data = await response.json().catch(() => null);
+                d.$U({title:"Politika silinemedi.", description:typeof data?.detail === "string" ? data.detail : "", color:"danger"});
+                return;
+              }
+              l(rows => rows.filter(row => row.id !== id));
+              setChanges(state => {
+                const next = {...state};
+                delete next[id];
+                return next;
+              });
+              V();
+              I();
+            } catch {
+              d.$U({title:"Politika silinemedi. Bağlantıyı kontrol edin.", color:"danger"});
+            } finally {
+              deletingRules.current.delete(id);
+            }
           },
           W = Array.from(
             new Map(
@@ -534,11 +551,14 @@
         }
         return (0, s.jsxs)(b.A, {
           children: [
-            Object.values(failed).some(Boolean) && s.jsx("p",{role:"alert",className:"pcy-error",children:"Oturum kayıtlarının bir bölümü alınamadı. Sayfayı yenileyerek tekrar deneyin."}),
+            Object.values(failed).some(Boolean) && s.jsxs("div", {role:"alert", className:"pcy-error", children:[
+              "Oturum kayıtlarının bir bölümü alınamadı. ",
+              s.jsx("button", {type:"button", className:"pm-button", onClick:() => { V(); loadList("/policy/policy_types/",N); I(); }, children:"Tekrar dene"}),
+            ]}),
             M &&
               (0, s.jsx)(FormDialog, {
                 label: U ? "Politikayı düzenle" : "Yeni politika",
-                onDismiss: () => (O(false), B(null), R({name:"",description:"",parameters:{},policy_type:""}), w(null)),
+                onDismiss: () => { if (!savingRule) closeRule(); },
                 children: (0, s.jsxs)("div", {
                   className: "ai-dialog-body",
                   children: [
@@ -546,6 +566,7 @@
                       className: "text-xl font-semibold mb-4",
                       children: U ? "Politikayı düzenle" : "Yeni politika",
                     }),
+                    ruleError && s.jsx("p", {role:"alert", className:"pcy-error", children:ruleError}),
                     (0, s.jsx)(n.r, {
                       className: "mb-2",
                       label: "Politika adı",
@@ -586,7 +607,7 @@
                             : R({ ...K, policy_type: a, parameters: {} }));
                       },
                       children: (null != v ? v : []).map((e) =>
-                        (0, s.jsx)(i.y, { children: e.name }, e.id.toString()),
+                        (0, s.jsx)(i.y, { children: ruleLabel(e.name) }, e.id.toString()),
                       ),
                     }),
                     k &&
@@ -597,15 +618,15 @@
                             className: "text-sm font-semibold mb-2",
                             children: "Parametreler",
                           }),
-                          Object.entries(k.parameters).map((e) => {
+                          Object.entries(k.parameters || {}).map((e) => {
                             var a, l, t, r;
                             let [i, o] = e;
                             return (0, s.jsx)(
                               n.r,
                               {
                                 className: "mb-2",
-                                label: i,
-                                placeholder: "".concat(i, " girin"),
+                                label: ruleLabel(i),
+                                inputMode: "numeric",
                                 value: U
                                   ? null !=
                                     (t =
@@ -646,24 +667,17 @@
                           className: "pm-button",
                           "data-tone": "neutral",
                           color: "default",
-                          onPress: () => {
-                            (O(!1),
-                              B(null),
-                              R({
-                                name: "",
-                                description: "",
-                                parameters: {},
-                                policy_type: "",
-                              }),
-                              w(null));
-                          },
+                          isDisabled: savingRule,
+                          onPress: closeRule,
                           children: "İptal",
                         }),
                         (0, s.jsx)(o.T, {
                           className: "pm-button",
                           "data-tone": "primary",
                           color: "primary",
-                          onPress: U ? q : $,
+                          isLoading: savingRule,
+                          isDisabled: savingRule,
+                          onPress: saveRule,
                           children: U ? "G\xfcncelle" : "Kaydet",
                         }),
                       ],
@@ -706,7 +720,7 @@
                       ],
                     }),
                     (0, s.jsx)(c.y, { className: "my-2" }),
-                    W.map((e) =>
+                    W.filter(item => item.id != null && item.name).map((e) =>
                       (0, s.jsx)(
                         m.A,
                         {
@@ -879,7 +893,7 @@
                                             (0, s.jsx)("p", {
                                               className:
                                                 "text-bold text-sm text-default-400",
-                                              children: e.policy_type_name,
+                                              children: ruleLabel(e.policy_type_name),
                                             }),
                                           ],
                                         }),
@@ -889,8 +903,7 @@
                                       }),
                                       (0, s.jsx)(y.w, {
                                         children:
-                                          e.parameters &&
-                                          0 === Object.keys(e.parameters).length
+                                          0 === Object.keys(e.parameters || {}).length
                                             ? (0, s.jsx)("p", {
                                                 className: "text-default-400",
                                                 children: "Parametre yok",
@@ -907,7 +920,7 @@
                                                       className: "text-sm",
                                                       children: [
                                                         (0, s.jsx)("strong", {
-                                                          children: a,
+                                                          children: ruleLabel(a),
                                                         }),
                                                         ": ",
                                                         l,

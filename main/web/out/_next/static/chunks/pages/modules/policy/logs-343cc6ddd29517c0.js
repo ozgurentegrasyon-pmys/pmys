@@ -584,7 +584,11 @@
           [loading, L] = R.useState(false),
           [page, setPage] = R.useState(1);
         const criteria = new URLSearchParams({page: String(page)});
-        if (query.trim()) criteria.set("q", query.trim());
+        if (query.trim()) {
+          criteria.set("q", query.trim());
+          const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+          if (zone) criteria.set("tz", zone);
+        }
         if (action) criteria.set("action", action);
         const path = chosen.url + "?" + criteria;
         R.useEffect(() => {
@@ -596,7 +600,10 @@
             try {
               const raw = await api(path, {signal: ctl.signal});
               if (ctl.signal.aborted) return;
-              if (!Array.isArray(raw?.results) || !Number.isSafeInteger(raw.count)) throw new Error();
+              if (!Array.isArray(raw?.results) || !Number.isSafeInteger(raw.count) || raw.count < raw.results.length ||
+                  (raw.actions != null && (!Array.isArray(raw.actions) || raw.actions.some(code => typeof code !== "string"))) ||
+                  (raw.pages != null && (!Number.isSafeInteger(raw.pages) || raw.pages < 1)) ||
+                  (raw.page != null && (!Number.isSafeInteger(raw.page) || raw.page < 1 || raw.page > raw.pages))) throw new Error();
               if (Number.isSafeInteger(raw.page) && raw.page !== page && raw.page > 0) {
                 setPage(raw.page);
                 return;

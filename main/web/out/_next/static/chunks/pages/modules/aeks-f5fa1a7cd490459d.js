@@ -97,6 +97,11 @@
                         }),
                     ],
                   }),
+                  selected.key &&
+                    (0, l.jsx)(moduleUi.SectionNavigation, {
+                      id: "aeks",
+                      screen: selected,
+                    }),
                   !selected.key &&
                     (0, l.jsx)("div", {
                       className: "pm-page-actions",
